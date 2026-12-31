@@ -686,6 +686,14 @@ def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys)
     assert "Before the first check, read how the app picks the address it listens on" in guide
 
 
+def test_a_name_from_the_project_does_nothing_to_the_terminal(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/\x1b[2Jdb").mkdir()
+    (tmp_path / "src/\x1b[2Jdb/compose.yml").write_text("services: {db: {image: postgis/postgis}}")
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "With PostGIS"))
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 1
+    assert "The database image in <U+001B>[2Jdb/compose.yml has postgis." in capsys.readouterr().out
+
+
 def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8", "react-dom": "1"}}')
     backend.set_branch("main", backend.commit("main", tmp_path / "src", "With a website"))

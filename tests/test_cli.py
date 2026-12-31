@@ -18,7 +18,7 @@ import pytest
 
 from teruji import agents, cli, demo
 from teruji.agents import MODELS
-from teruji.pack import Pack
+from teruji.pack import Pack, PackError
 from teruji.repo import Repo
 from teruji.store import SCHEMA, Store
 
@@ -48,6 +48,35 @@ def test_a_folder_without_runs_is_explained_and_not_made(tmp_path, monkeypatch, 
     error = capsys.readouterr().err
     assert f"there are no runs in {tmp_path / 'state'}" in error and "--state" in error
     assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [("\x1b[31mred\x1b[0m", "red"), ("a\x1b[2Jb\x07", "a<U+001B>[2Jb<U+0007>"), ("caf\ud800", "caf\\ud800")],
+)
+def test_an_error_does_nothing_to_the_terminal(said, shown, monkeypatch, capsys):
+    def fails(args):
+        raise PackError(said)
+
+    monkeypatch.setattr(cli, "cmd_report", fails)
+    monkeypatch.setattr(sys, "argv", ["teruji", "report", "r1"])
+    assert cli.main() == 2
+    assert capsys.readouterr().err == f"teruji: {shown}\n"
+
+
+def test_the_name_of_a_file_in_an_error_does_nothing_to_the_terminal(tmp_path, monkeypatch, capsys):
+    note = "version https://git-lfs.github.com/spec/v1\n"
+    commit = f"""commit refs/heads/main
+committer a <a@example.com> 0 +0000
+data 0
+M 100644 inline "\\033[2Jcaf\\351"
+data {len(note)}
+{note}"""
+    subprocess.run(["git", "init", "-q", "-b", "main", tmp_path], check=True)
+    subprocess.run(["git", "-C", tmp_path, "fast-import", "--quiet"], input=commit.encode(), check=True)
+    monkeypatch.setattr(sys, "argv", ["teruji", "profile", "look", str(tmp_path)])
+    assert cli.main() == 2
+    assert "<U+001B>[2Jcaf\\udce9" in capsys.readouterr().err  # a Mac refuses the name, and Linux holds the note
 
 
 @pytest.fixture
