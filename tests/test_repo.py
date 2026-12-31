@@ -1,12 +1,14 @@
 import errno
 import hashlib
 import os
+import resource
 import shutil
 import signal
 import subprocess
 import sys
 import tracemalloc
 import zlib
+from contextlib import contextmanager, nullcontext, suppress
 
 import pytest
 
@@ -785,7 +787,9 @@ def large(app):
 
 
 def tree(app, entries):
-    made = subprocess.run(["git", "-C", app.path, "mktree"], input=entries.encode(), check=True, capture_output=True)
+    made = subprocess.run(
+        ["git", "-C", app.path, "mktree"], input=os.fsencode(entries), check=True, capture_output=True
+    )
     return made.stdout.decode().strip()
 
 
@@ -816,6 +820,43 @@ def test_a_name_that_no_disk_can_hold_is_not_read(mode, name, tmp_path):
     folder = tree(app, f"{mode} blob {app.git('rev-parse', 'main:main.py').strip()}\t{name}\n")
     with pytest.raises(RepoError, match="cannot be copied: it has a path or a link that is too long for a disk"):
         app.export(app.git("commit-tree", folder, "-m", "Long").strip(), tmp_path / "copy")
+
+
+@contextmanager
+def no_file_above(size):
+    """Teruji and its git cannot write a file with more bytes."""
+    before = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, before[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, before)
+
+
+@pytest.mark.parametrize(
+    "names", [("a", "a"), ("README", "readme"), ("cafe\u0301", "caf\u00e9"), ("caf\udce9",), ("x" * 300,)]
+)
+@pytest.mark.parametrize("kind", ["100644 blob", "040000 tree"], ids=["file", "folder"])
+def test_a_copy_has_everything_or_there_is_none(kind, names, tmp_path):
+    """Which of these names a disk can hold, and which two it takes for one, depends on the disk."""
+    app, disk = checkout(tmp_path / "app", {"main.py": b"1\n"}), tmp_path / "disk"
+    what = app.git("rev-parse", "main^{tree}" if kind.endswith("tree") else "main:main.py").strip()
+    folder = tree(app, "".join(f"{kind} {what}\t{name}\n" for name in names))
+    disk.mkdir()
+    with suppress(OSError):
+        for name in names:
+            (disk / name).touch()
+    fits = len([*disk.iterdir()]) == len(names)
+    with nullcontext() if fits else pytest.raises(RepoError, match=f"cannot be copied: .*{names[-1]}"):
+        copy = app.export(app.git("commit-tree", folder, "-m", "Names").strip(), tmp_path / "copy")
+        assert {path.name for path in copy.iterdir()} == {*names}
+    assert (tmp_path / "copy").exists() == fits
+
+
+def test_a_copy_that_the_disk_has_no_room_for_is_not_a_fault_in_teruji(tmp_path):
+    app = checkout(tmp_path / "app", {"zeros": bytes(2 * 10**6)})  # it is small in git
+    with no_file_above(10**6), pytest.raises(RepoError, match="cannot be copied: "):
+        app.export(app.sha("main"), tmp_path / "copy")
 
 
 def test_git_stops_when_a_part_of_a_commit_would_fill_the_memory(tmp_path):
