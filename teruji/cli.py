@@ -124,7 +124,7 @@ def cmd_run(args) -> int:
         store.reopen(run_id, settings)
         print(f"run {run_id}", flush=True)
         work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
-        work.mkdir(exist_ok=bool(args.resume))  # a new run never goes on with files that somebody else put there
+        work.mkdir(mode=0o700, exist_ok=bool(args.resume))  # a new run never uses files that somebody else put there
         searched = json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]).get(
             "hidden_passes", 1
         )
@@ -383,7 +383,8 @@ def crash(exc: Exception) -> str:
     whole = about + "".join(traceback.format_exception(exc))
     path = CACHE / "errors" / f"{time.strftime('%m%d-%H%M%S')}.txt"
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.parent.chmod(0o700)  # an older Teruji made it for everybody to read
         path.write_text(whole)
         kept = (
             f"The whole error is in {path}. Add it to your report. "
