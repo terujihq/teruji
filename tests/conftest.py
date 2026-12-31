@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from teruji import store
+from teruji import agents, store
 from teruji.repo import Repo
 
 
@@ -12,6 +12,12 @@ def databases(tmp_path_factory, monkeypatch):
     """The runs of a test are not kept in the home folder of the person who starts it."""
     monkeypatch.setattr(store, "DATABASES", tmp_path_factory.mktemp("databases") / "runs")
     return store.DATABASES
+
+
+@pytest.fixture(autouse=True)
+def no_key_check(monkeypatch):
+    """No test sends a key to Anthropic. Nothing answers here, so the check leaves the key alone."""
+    monkeypatch.setattr(agents, "KEY_CHECK", "http://127.0.0.1:9/v1/models")
 
 
 @pytest.fixture

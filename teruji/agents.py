@@ -12,12 +12,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from teruji.agent import keyproxy
 from teruji.kit import SetupError, contained, docker, owner
 from teruji.loop import STOP
 
 KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
+KEY_CHECK = "https://api.anthropic.com/v1/models"  # free, and it answers 401 to a key it does not know
 MODEL = "claude-opus-5-6"
 MODELS = dict.fromkeys(("fixer", "reviewer", "suggester"), MODEL)
 READ = ["Read", "Grep", "Glob"]
@@ -66,6 +69,18 @@ def check_key(without: str = "") -> None:
             "https://platform.claude.com/settings/keys, save it in that file with nothing else in it, and run this "
             f"again. Teruji does not read ANTHROPIC_API_KEY.{without}"
         )
+    try:
+        key = KEY_FILE.read_text().strip()
+        urlopen(Request(KEY_CHECK, headers={"x-api-key": key, "anthropic-version": "2023-06-01"}), timeout=10).close()
+    except HTTPError as exc:
+        if exc.code == 401:
+            raise SetupError(
+                f"Anthropic does not accept the key in {KEY_FILE}. Create a key at "
+                "https://platform.claude.com/settings/keys, save it in that file with nothing else in it, and run this "
+                f"again.{without}"
+            ) from None
+    except (OSError, ValueError):  # no network, say: the first model call tells what is wrong
+        pass
 
 
 def secret(name: str) -> bool:

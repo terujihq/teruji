@@ -1,13 +1,15 @@
 import json
+import re
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
 from teruji import agents
-from teruji.agents import COVERED, Agents, ModelError
+from teruji.agents import COVERED, Agents, ModelError, check_key
 from teruji.kit import SetupError
 
 # `usd` is what the agent's own program says it cost. Teruji takes the cost from the key container
@@ -244,6 +246,48 @@ def start(tmp_path, monkeypatch):
         return words
 
     return start
+
+
+@pytest.fixture
+def anthropic(start, monkeypatch):
+    """A stand-in for Anthropic's list of models, which answers with `status`. `seen` holds the headers it got."""
+    seen = []
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append({name.lower(): value for name, value in self.headers.items()})
+            self.send_response(server.status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(agents, "KEY_CHECK", f"http://127.0.0.1:{server.server_port}/v1/models")
+    yield server, seen
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_key_that_anthropic_refuses_stops_before_anything_is_built(anthropic, monkeypatch):
+    server, seen = anthropic
+    server.status = 401
+    wrong = re.escape(f"Anthropic does not accept the key in {agents.KEY_FILE}")
+    with pytest.raises(SetupError, match=f"{wrong}.* To only find bugs") as caught:
+        check_key(" To only find bugs, leave out --fix: that needs no key.")
+    assert "made-up" not in str(caught.value)
+    assert (seen[0]["x-api-key"], seen[0]["anthropic-version"]) == ("sk-ant-made-up", "2023-06-01")
+    monkeypatch.setattr(agents, "docker", lambda *args, **options: pytest.fail(f"docker {args[0]}"))
+    with pytest.raises(SetupError, match=wrong):
+        Agents("x", max_usd=1)
+
+
+@pytest.mark.parametrize("status", [200, 403, 429, 500, 529])
+def test_any_other_answer_leaves_the_key_to_the_first_model_call(anthropic, start, status):
+    anthropic[0].status = status
+    check_key()
+    assert "build" in start()
 
 
 def test_the_key_container_is_told_what_the_run_may_still_spend(start):
