@@ -1215,6 +1215,15 @@ def test_a_person_loses_no_words_when_teruji_cannot_read_what_it_remembers(repo,
     assert check.load(folder / "answers.json")["price"]["said"] == "A"
 
 
+@pytest.mark.parametrize("name", ["answers.json", "later.json", "promises.md"])
+def test_a_person_is_not_told_to_delete_their_own_words(name, repo, commit, folder, app):
+    assert check_profile(folder, repo).ready
+    with (folder / name).open("wb") as file:
+        file.truncate(60 * 10**6)
+    with pytest.raises(PackError, match=rf"^{name}: more than \d+ MB. Teruji does not read that much$"):
+        check.changed(folder)
+
+
 def test_what_a_check_keeps_in_memory_is_not_too_much_together(repo, commit, folder, app, monkeypatch):
     two = [folder / "promises/y.yml", folder / "promises/z.yml"]
     for path in two:

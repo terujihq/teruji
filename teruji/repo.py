@@ -53,14 +53,6 @@ class GitError(RuntimeError):
     """What git said when it failed."""
 
 
-def require_room(size: int, sha: str) -> None:
-    if size > LARGEST:
-        raise TooLarge(
-            f"commit {sha[:12]} has more than {LARGEST / 10**9:g} GB of files. "
-            "Teruji cannot test a project of that size"
-        )
-
-
 def written(link: tarfile.TarInfo, copy: Path) -> str:
     """What a link holds in the copy. The filter takes `./` and a last `/` out, and a fix would then change the link."""
     allowed = tarfile.data_filter(link, str(copy)).linkname
@@ -73,10 +65,7 @@ def written(link: tarfile.TarInfo, copy: Path) -> str:
 
 def wanted(tar: tarfile.TarFile, copy: Path, sha: str, skip: Callable[[str], bool]) -> Iterator[tarfile.TarInfo]:
     """The files of a commit, one at a time as they are written to its `copy`."""
-    size = 0
     for file in tar:
-        size += file.size + BLOCK
-        require_room(size, sha)
         if skip(Path(file.name).name):
             continue
         if os.path.lexists(f"{copy}/{file.name}"):  # on a Mac, README is there when readme comes
@@ -254,7 +243,7 @@ class Repo:
 
     def require_copyable(self, sha: str, env: dict[str, str]) -> None:
         """Raises RepoError for a commit that has too large or too many files, or not all of them."""
-        size, module = 0, None
+        size, rules, module = 0, 0, None
         # Git keeps equal files and folders once, so this list can be endless
         with self.reading("ls-tree", "-r", "-t", "-l", sha, env=env) as listed:
             while line := listed.readline(2**16):
@@ -267,8 +256,18 @@ class Repo:
                     raise TooLarge(
                         f"commit {sha[:12]} cannot be copied: it has a path or a link that is too long for a disk"
                     )
-                size += takes + BLOCK
-                require_room(size, sha)
+                size += takes + BLOCK + 10 * len(line)  # a path takes memory in git, so a long one counts for more
+                if size > LARGEST:
+                    raise TooLarge(
+                        f"commit {sha[:12]} has more than {LARGEST / 10**9:g} GB of files. "
+                        "Teruji cannot test a project of that size"
+                    )
+                rules += takes if name.endswith((b".gitattributes\n", b'.gitattributes"\n')) else 0
+                if rules > 10**6:  # in its memory, git needs about 40 times as much for them
+                    raise TooLarge(
+                        f"commit {sha[:12]} has more than 1 MB of .gitattributes files. "
+                        "Teruji cannot test such a project"
+                    )
         if module:
             raise RepoError(
                 f"{module.decode(errors='replace').strip()} is a git submodule, so commit {sha[:12]} has none of its "
@@ -301,6 +300,9 @@ class Repo:
                 with plain.reading("pack-objects", *how, env=env, stdin=names) as packed:
                     own = {**env, "GIT_OBJECT_DIRECTORY": str(plain.path / "objects")}
                     plain.git("index-pack", "--stdin", env=own, stdin=packed)
+                if whole:  # a project can have a folder twice, and git may have looked at the other one until now
+                    for sha in needed:
+                        plain.require_copyable(sha, own)
                 yield plain, own
             except GitError as exc:
                 raise RepoError(

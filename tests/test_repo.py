@@ -721,16 +721,22 @@ def in_a_pack(app, name, other):
     saved(app, name).unlink()
 
 
-def in_a_pack_too(app, name, other):
+def in_a_pack_too(app, name, other, *more):
     """Then git has the object twice, and looks into the pack first."""
     pack = ["git", "-C", app.path, "pack-objects", "-q", ".git/objects/pack/pack"]
-    subprocess.run(pack, input=other.encode(), check=True, capture_output=True)
-    index = next((app.path / ".git/objects/pack").glob("*.idx"))
-    text = index.read_bytes()
+    objects = "\n".join([other, *more]).encode()
+    made = subprocess.run(pack, input=objects, check=True, capture_output=True).stdout.decode().strip()
+    index = app.path / f".git/objects/pack/pack-{made}.idx"
+    text, start, count = index.read_bytes(), 8 + 4 * 256, 1 + len(more)
     index.unlink()
-    # Its table counts, for each first byte, the names up to there. Then the names follow, and here it is one
-    table = b"".join((first >= int(name[:2], 16)).to_bytes(4) for first in range(256))
-    index.write_bytes(text[:8] + table + bytes.fromhex(name) + text[8 + len(table) + 20 :])
+    # After a table come all names in their order, then a sum and a place in the pack for each
+    columns = [(start, 20), (start + 20 * count, 4), (start + 24 * count, 4)]
+    entries = [[text[at + size * n :][:size] for at, size in columns] for n in range(count)]
+    entries = sorted([bytes.fromhex(name) if it == bytes.fromhex(other) else it, *rest] for it, *rest in entries)
+    # The table counts, for each first byte, the names up to there
+    table = b"".join(sum(it[0] <= first for it, *_ in entries).to_bytes(4) for first in range(256))
+    names, sums, places = (b"".join(column) for column in zip(*entries, strict=True))
+    index.write_bytes(text[:8] + table + names + sums + places + text[start + 28 * count :])
 
 
 @pytest.mark.parametrize("part", ["main:main.py", "main^{tree}", "main"], ids=["file", "folder", "commit"])
@@ -781,6 +787,18 @@ def empty_folders_after_a_submodule(app):
     return f"160000 commit {app.sha('main')}\ta\n040000 tree {inside}\tb\n"
 
 
+def long_names(app):
+    inside = app.git("rev-parse", "main^{tree}").strip()
+    batch = ["git", "-C", app.path, "mktree", "--batch"]
+    with subprocess.Popen(batch, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as mktree:
+        for _ in range(35):  # one git for all of them, so that the two seconds of the test are for the refusal
+            mktree.stdin.write(f"040000 tree {inside}\t{'x' * 250}\n\n")
+            mktree.stdin.flush()
+            inside = mktree.stdout.readline().strip()
+        mktree.stdin.close()
+    return f"040000 tree {inside}\tx\n"
+
+
 def large(app):
     (app.path / "zeros").write_bytes(bytes(2 * 10**6))
     return f"100644 blob {app.git('hash-object', '-w', str(app.path / 'zeros')).strip()}\tzeros\n"
@@ -793,7 +811,7 @@ def tree(app, entries):
     return made.stdout.decode().strip()
 
 
-@pytest.mark.parametrize("files", [large, many, folders_in_folders, empty_folders_after_a_submodule])
+@pytest.mark.parametrize("files", [large, many, long_names, folders_in_folders, empty_folders_after_a_submodule])
 def test_a_commit_with_more_than_the_disk_should_hold_is_not_copied(files, tmp_path, monkeypatch, two_seconds):
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
     monkeypatch.setattr("teruji.repo.LARGEST", 10**6)
@@ -803,6 +821,49 @@ def test_a_commit_with_more_than_the_disk_should_hold_is_not_copied(files, tmp_p
     assert not (tmp_path / "out").exists()
     app.git("update-ref", "refs/heads/main", commit)
     assert not app.uncommitted()
+
+
+def test_a_commit_that_is_too_large_is_refused_before_it_is_on_the_disk(tmp_path, monkeypatch):
+    app = checkout(tmp_path / "app", {"data": os.urandom(2 * 10**6)})
+    monkeypatch.setattr("teruji.repo.LARGEST", 10**6)
+    with no_file_above(10**6), pytest.raises(RepoError, match="GB of files. Teruji cannot test a project of that size"):
+        app.export(app.sha("main"), tmp_path / "copy")
+
+
+def test_a_folder_that_git_has_twice_is_measured_as_it_is_copied(tmp_path, monkeypatch, two_seconds):
+    """Git looks first where its last answer came from, so one command can read another folder than the next."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n", "a": b"a\n", "b": b"b\n"})
+    monkeypatch.setattr("teruji.repo.LARGEST", 10**6)
+    small, endless = app.git("rev-parse", "main^{tree}").strip(), tree(app, folders_in_folders(app))
+    a, b = app.git("rev-parse", "main:a", "main:b").split()
+    in_a_pack_too(app, endless, endless, b)
+    in_a_pack_too(app, endless, small, a)
+    for name in (a, b, endless):
+        saved(app, name).unlink()
+    # The command that lists the files asks for `a` again, and the one that copies them knows it already
+    entries = f"100644 blob {a}\t1\n100644 blob {b}\t2\n100644 blob {a}\t3\n040000 tree {endless}\t4\n"
+    commit = app.git("commit-tree", tree(app, entries), "-m", "Twice").strip()
+    with pytest.raises(RepoError, match="GB of files. Teruji cannot test a project of that size"):
+        app.export(commit, tmp_path / "out")
+
+
+@pytest.mark.parametrize("folder", ["app", "caf\u00e9"])
+def test_the_rules_for_git_in_a_commit_are_few(folder, tmp_path):
+    app = checkout(tmp_path / "app", {".gitattributes": b"a b\n" * 100_000})
+    rules, inside = app.git("rev-parse", "main:.gitattributes", "main^{tree}").split()
+    for _ in range(2):
+        inside = tree(app, f"100644 blob {rules}\t.gitattributes\n040000 tree {inside}\t{folder}\n")
+    app.export(app.sha("main"), tmp_path / "copy")
+    with pytest.raises(RepoError, match="has more than 1 MB of .gitattributes files"):
+        app.export(app.git("commit-tree", inside, "-m", "Rules").strip(), tmp_path / "out")
+
+
+@pytest.mark.parametrize("name", [".git", ".GIT"])
+def test_a_copy_gets_no_git_folder_from_a_commit(name, tmp_path):
+    app = checkout(tmp_path / "app", {"config": b"[core]\n"})
+    folder = tree(app, f"040000 tree {app.git('rev-parse', 'main^{tree}').strip()}\t{name}\n")
+    with pytest.raises(RepoError):
+        app.export(app.git("commit-tree", folder, "-m", "Settings").strip(), tmp_path / "copy")
 
 
 def test_a_copy_goes_to_the_disk_without_filling_the_memory(tmp_path):
