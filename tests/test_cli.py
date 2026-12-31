@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -563,8 +564,11 @@ def test_a_run_that_only_looked_does_not_start_to_fix_when_it_goes_on(running, t
     assert seen == {"fix": False} and capsys.readouterr().err == ""
 
 
-def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(running, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("before", [None, 0o755], ids=["new", "older"])
+def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(before, running, tmp_path, monkeypatch, capsys):
     repo, call = running
+    if before:
+        (tmp_path / "cache/errors").mkdir(parents=True, mode=before)
 
     def broken(*job):
         raise KeyError("head")
@@ -579,8 +583,18 @@ def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(running, tmp_pat
         "Add it to your report. Read it first: it holds your command and the names of your folders\n"
     )
     assert "Traceback (most recent call last)" in kept.read_text() and "'--passes', '7'" in kept.read_text()
+    assert stat.S_IMODE(kept.parent.stat().st_mode) == 0o700
     run = Store(repo.path / "state").row("select * from runs")
     assert (run["outcome"], run["pid"]) == ("stopped: KeyError: 'head'", None)
+
+
+def test_only_this_person_can_read_a_run_in_a_folder_that_others_can_enter(running):
+    repo, call = running
+    state = repo.path / "state"
+    state.mkdir()
+    state.chmod(0o755)
+    assert call() == 0
+    assert stat.S_IMODE((state / Store(state).row("select id from runs")["id"]).stat().st_mode) == 0o700
 
 
 def test_a_run_that_is_not_there_is_named_with_the_ones_that_are(running, monkeypatch, capsys):
