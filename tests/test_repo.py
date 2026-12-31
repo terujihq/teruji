@@ -836,7 +836,7 @@ def no_file_above(size):
 @pytest.mark.parametrize(
     "names", [("a", "a"), ("README", "readme"), ("cafe\u0301", "caf\u00e9"), ("caf\udce9",), ("x" * 300,)]
 )
-@pytest.mark.parametrize("kind", ["100644 blob", "040000 tree"], ids=["file", "folder"])
+@pytest.mark.parametrize("kind", ["100644 blob", "120000 blob", "040000 tree"], ids=["file", "link", "folder"])
 def test_a_copy_has_everything_or_there_is_none(kind, names, tmp_path):
     """Which of these names a disk can hold, and which two it takes for one, depends on the disk."""
     app, disk = checkout(tmp_path / "app", {"main.py": b"1\n"}), tmp_path / "disk"
@@ -851,6 +851,49 @@ def test_a_copy_has_everything_or_there_is_none(kind, names, tmp_path):
         copy = app.export(app.git("commit-tree", folder, "-m", "Names").strip(), tmp_path / "copy")
         assert {path.name for path in copy.iterdir()} == {*names}
     assert (tmp_path / "copy").exists() == fits
+
+
+def test_a_copy_that_nobody_changed_is_the_commit_it_came_from(tmp_path):
+    app = tmp_path / "app"
+    (app / "docs/v1").mkdir(parents=True)
+    (app / "docs/v1/caf\u00e9 1.md").write_text("a\n")
+    (app / "run me.sh").write_text("echo\n")
+    (app / "run me.sh").chmod(0o755)
+    for name, to in {"docs/latest": "./v1", "dot": "./run me.sh", "nowhere": "missing/", "slash": "docs/v1/"}.items():
+        (app / name).symlink_to(to)
+    repo = checkout(app, {})
+    old = repo.sha("main")
+    assert repo.changes(old, repo.commit(old, repo.export(old, tmp_path / "copy"), "Nothing")) == []
+
+
+def test_a_link_leads_where_it_was_checked_to_lead(tmp_path):
+    """Checked alone, each link stays inside. Written as the commit has it, `a` would lead outside through `d`."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    add = ["git", "-C", app.path, "hash-object", "-w", "--stdin"]
+    a, d = (subprocess.run(add, input=text, capture_output=True).stdout.decode().strip() for text in (b"d/../x", b"."))
+    folder = tree(app, f"120000 blob {a}\ta\n120000 blob {d}\td\n")
+    copy = app.export(app.git("commit-tree", folder, "-m", "Links").strip(), tmp_path / "copy")
+    assert copy.resolve() in (copy / "a").resolve().parents
+
+
+@pytest.mark.parametrize("text", ["sub/../../y", "sub/../.."])
+def test_a_link_that_leads_outside_only_as_it_is_written_is_refused(text, tmp_path):
+    app = tmp_path / "app"
+    (app / "deep/er").mkdir(parents=True)
+    (app / "deep/er/main.py").write_text("1\n")
+    (app / "sub").symlink_to("deep/er")
+    (app / "x").symlink_to(text)  # through `sub` it stays inside
+    repo = checkout(app, {})
+    with pytest.raises(RepoError, match="Make that link point inside the project"):
+        repo.export(repo.sha("main"), tmp_path / "copy")
+
+
+def test_a_link_in_a_folder_that_is_left_out_is_copied(tmp_path):
+    app = tmp_path / "app"
+    (app / "hidden").mkdir(parents=True)
+    (app / "hidden/python").symlink_to("python3")
+    copy = checkout(app, {}).export(Repo(app).sha("main"), tmp_path / "copy", skip=lambda name: name == "hidden")
+    assert os.readlink(copy / "hidden/python") == "python3"
 
 
 def test_a_copy_that_the_disk_has_no_room_for_is_not_a_fault_in_teruji(tmp_path):
