@@ -61,6 +61,16 @@ def require_room(size: int, sha: str) -> None:
         )
 
 
+def written(link: tarfile.TarInfo, copy: Path) -> str:
+    """What a link holds in the copy. The filter takes `./` and a last `/` out, and a fix would then change the link."""
+    allowed = tarfile.data_filter(link, str(copy)).linkname
+    place = os.path.normpath(os.path.join(os.path.dirname(link.name), allowed))
+    if place == ".." or place.startswith("../"):  # the filter followed links on the disk, and this text does not
+        raise tarfile.LinkOutsideDestinationError(link, place)
+    parts = [[part for part in text.split("/") if part not in ("", ".")] for text in (link.linkname, allowed)]
+    return link.linkname if parts[0] == parts[1] else allowed
+
+
 def wanted(tar: tarfile.TarFile, copy: Path, sha: str, skip: Callable[[str], bool]) -> Iterator[tarfile.TarInfo]:
     """The files of a commit, one at a time as they are written to its `copy`."""
     size = 0
@@ -75,6 +85,10 @@ def wanted(tar: tarfile.TarFile, copy: Path, sha: str, skip: Callable[[str], boo
                 "same name, and this disk can keep only one of them. To rename one without losing the other, run: "
                 f"git mv {quote(file.name)} <new name> && git commit"
             )
+        if file.issym():  # tarfile would leave out a link that the disk cannot hold, and say nothing
+            Path(copy, file.name).parent.mkdir(parents=True, exist_ok=True)
+            Path(copy, file.name).symlink_to(written(file, copy))
+            continue
         yield file
         if file.isfile() and file.size < 1024:
             with open(f"{copy}/{file.name}", "rb", 0) as text:
@@ -233,7 +247,8 @@ class Repo:
                         "and commit"
                     ) from None
                 except OSError as exc:  # the disk is full, or cannot hold something with that name
-                    name = f": {os.path.relpath(exc.filename, copy)}" if exc.filename else ""
+                    path = exc.filename2 or exc.filename  # of a link, the first one is where it points
+                    name = f": {os.path.relpath(path, copy)}" if path else ""
                     raise RepoError(f"commit {sha[:12]} cannot be copied: {exc.strerror}{name}") from None
             return copy.rename(dest)
 
