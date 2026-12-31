@@ -11,6 +11,7 @@ import yaml
 
 from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
+from teruji.fix import marked
 from teruji.kit import Kit, SetupError
 from teruji.loop import Settings
 from teruji.pack import FORMAT, KINDS, PERSON, PackError
@@ -36,7 +37,8 @@ def look(source: Path, args) -> tuple[Found, str | None, bool]:
     if args.kind and (unlike := found.unlike(args.kind)):
         print(f"\nYou chose {args.kind}, but {unlike}.")
     if problems := found.problems(kind):
-        print("\nThis cannot be tested yet:\n" + "\n".join(f"- {p}" for p in problems))
+        named = "\n".join(f"- {p}" for p in problems)  # with the names of files of the project
+        print("\nThis cannot be tested yet:\n" + marked(named.encode(errors="backslashreplace")))
         return found, kind, False
     if found.drafts:
         lacks = " and ".join(guide.LACKS[name] for name in found.drafts)

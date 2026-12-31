@@ -1,6 +1,7 @@
 import argparse
 import json
 import platform
+import re
 import secrets
 import signal
 import sys
@@ -371,6 +372,11 @@ def cmd_approve(args) -> int:
     return 0
 
 
+def harmless(text: str) -> str:
+    """Text that a terminal only shows. An error can quote the log of an app, or name a file of a project."""
+    return marked(re.sub(r"\x1b\[[0-9;]*m", "", text).encode(errors="backslashreplace"))  # colours are no harm
+
+
 def crash(exc: Exception) -> str:
     """What to say about a fault in Teruji itself. The whole error goes to a file, for the report of the bug."""
     about = f"teruji {version()}, Python {platform.python_version()}, {platform.platform()}\n{sys.argv[1:]}\n\n"
@@ -491,11 +497,11 @@ def main() -> int:
     except KeyboardInterrupt as signalled:
         return stopped_by(signalled)
     except (PackError, RepoError, SetupError, AppWontStart, StoreError, github.GitHubError) as exc:
-        print(f"teruji: {exc}", file=sys.stderr)
-        return 2
+        said = str(exc)
     except Exception as exc:
-        print(f"teruji: {crash(exc)}", file=sys.stderr)
-        return 2
+        said = crash(exc)
+    print(f"teruji: {harmless(said)}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
