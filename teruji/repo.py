@@ -69,6 +69,12 @@ def wanted(tar: tarfile.TarFile, copy: Path, sha: str, skip: Callable[[str], boo
         require_room(size, sha)
         if skip(Path(file.name).name):
             continue
+        if os.path.lexists(f"{copy}/{file.name}"):  # on a Mac, README is there when readme comes
+            raise RepoError(
+                f"commit {sha[:12]} cannot be copied: it has {file.name} and another file or folder with almost the "
+                "same name, and this disk can keep only one of them. To rename one without losing the other, run: "
+                f"git mv {quote(file.name)} <new name> && git commit"
+            )
         yield file
         if file.isfile() and file.size < 1024:
             with open(f"{copy}/{file.name}", "rb", 0) as text:
@@ -226,6 +232,9 @@ class Repo:
                         f"commit {sha[:12]} cannot be copied: {exc}. Make that link point inside the project, "
                         "and commit"
                     ) from None
+                except OSError as exc:  # the disk is full, or cannot hold something with that name
+                    name = f": {os.path.relpath(exc.filename, copy)}" if exc.filename else ""
+                    raise RepoError(f"commit {sha[:12]} cannot be copied: {exc.strerror}{name}") from None
             return copy.rename(dest)
 
     def require_copyable(self, sha: str, env: dict[str, str]) -> None:
