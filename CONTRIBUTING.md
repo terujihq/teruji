@@ -4,6 +4,8 @@ A report of where Teruji broke on your backend is worth as much as code. Say wha
 
 Open a pull request directly for a bug fix, a doc fix or a test. For a new feature, or a change to how fixes are proven, open an issue first.
 
+To add a database or a service, open an issue first, so that we can agree on how. `teruji/supported.json` lists what Teruji supports, and the code that starts it is in `teruji/kit/`. A name counts as supported only after its tests with Docker and a full check of a public app pass.
+
 ## Check your change
 
 ```sh

@@ -8,8 +8,9 @@ from stat import S_ISREG
 
 import yaml
 
+from teruji.supported import state, supported
+
 FORMAT = 1
-KINDS = {"api-backend"}
 MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
@@ -185,8 +186,8 @@ class Pack:
         self.app = read_yaml(self.dir / "app.yaml")
         if self.app.get("format", FORMAT) != FORMAT:
             raise PackError(f"app.yaml: format {self.app['format']} is not supported, only {FORMAT}")
-        if self.app.get("kind", "api-backend") not in KINDS:
-            raise PackError(f"app.yaml: kind {self.app['kind']} is not supported, only {', '.join(sorted(KINDS))}")
+        if state("kind", kind := self.app.get("kind", "api-backend")) != "supported":
+            raise PackError(f"app.yaml: kind {kind} is not supported, only {', '.join(supported('kind'))}")
         self.rules = read_yaml(self.dir / "rules.yaml")
         self.scenarios = self.load("scenarios", hidden=False)
         self.hidden = self.load("hidden", hidden=True)

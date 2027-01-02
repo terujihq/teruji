@@ -1,0 +1,43 @@
+name: System that is not supported
+description: Teruji does not support the kind of project, the database or a service that you use
+body:
+  - type: markdown
+    attributes:
+      value: "`teruji profile look` prints a link that fills in these fields. Issues are public, so leave out the name of a private project."
+  - type: input
+    id: kind
+    attributes:
+      label: Kind of project
+      placeholder: api-backend
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      placeholder: go
+  - type: input
+    id: framework
+    attributes:
+      label: Framework
+      placeholder: echo
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      placeholder: mysql
+  - type: input
+    id: services
+    attributes:
+      label: Other services that the app needs
+      placeholder: redis
+  - type: input
+    id: version
+    attributes:
+      label: Version of Teruji
+      description: What `uvx teruji --version` prints
+      placeholder: teruji 0.1.0
+  - type: textarea
+    attributes:
+      label: Anything else
+      description: For example, what you want to test. Leave out API keys, tokens and private code.

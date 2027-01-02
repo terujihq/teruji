@@ -9,8 +9,9 @@ from pathlib import Path
 
 import yaml
 
-from teruji.kit import CRASH_PATTERNS, DATABASES, SERVICES
-from teruji.pack import KINDS, LARGEST, load_yaml
+from teruji.kit import CRASH_PATTERNS
+from teruji.pack import LARGEST, load_yaml
+from teruji.supported import state, supported
 
 DEPTH = 8
 SKIP = {
@@ -64,9 +65,10 @@ STORES = {
     ],
     "mysql": [
         "mysqlclient", "pymysql", "aiomysql", "mysql", "mysql2", "github.com/go-sql-driver/mysql",
-        "gorm.io/driver/mysql", "mysql-connector-j", "mysql-connector-java", "mariadb", "mariadb-java-client",
+        "gorm.io/driver/mysql", "mysql-connector-j", "mysql-connector-java",
         "pomelo.entityframeworkcore.mysql", "myxql",
     ],
+    "mariadb": ["mariadb", "mariadb-java-client"],
     "mongodb": [
         "pymongo", "motor", "mongoengine", "mongodb", "mongoose", "go.mongodb.org/mongo-driver", "mongoid",
         "spring-boot-starter-data-mongodb", "mongodb.driver",
@@ -85,11 +87,11 @@ STORES = {
               "spring-kafka", "rdkafka"],
     "elasticsearch": ["elasticsearch", "@elastic/elasticsearch", "github.com/elastic/go-elasticsearch"],
 }  # fmt: skip
-SQL = ("postgresql", "mysql", "sql server")  # an app that knows several of them runs on any one
-MAIN = ("postgresql", "mysql", "sql server", "mongodb", "sqlite")  # the most likely main database first
+SQL = ("postgresql", "mariadb", "mysql", "sql server")  # an app that knows several of them runs on any one
+MAIN = ("postgresql", "mariadb", "mysql", "sql server", "mongodb", "sqlite")  # the most likely main database first
 IMAGES = {
     "postgres": "postgresql", "postgis": "postgresql", "pgvector": "postgresql", "timescaledb": "postgresql",
-    "mysql": "mysql", "mariadb": "mysql", "mongo": "mongodb", "redis": "redis", "valkey": "redis",
+    "mysql": "mysql", "mariadb": "mariadb", "mongo": "mongodb", "redis": "redis", "valkey": "redis",
     "rabbitmq": "rabbitmq", "kafka": "kafka", "redpanda": "kafka", "elasticsearch": "elasticsearch",
     "opensearch": "elasticsearch",
 }  # fmt: skip
@@ -125,10 +127,25 @@ WORDS = {
 }  # fmt: skip
 SPELLED = {
     "javascript": "JavaScript", "typescript": "TypeScript", "php": "PHP", "c#": "C#", "postgresql": "PostgreSQL",
-    "mysql": "MySQL", "mongodb": "MongoDB", "sqlite": "SQLite", "sql server": "SQL Server", "fastapi": "FastAPI",
-    "nestjs": "NestJS", "asp.net": "ASP.NET", "aiohttp": "aiohttp", "go-swagger": "go-swagger",
-    "httprouter": "httprouter", "wagmi": "wagmi",
+    "mysql": "MySQL", "mariadb": "MariaDB", "mongodb": "MongoDB", "sqlite": "SQLite", "sql server": "SQL Server",
+    "fastapi": "FastAPI", "nestjs": "NestJS", "asp.net": "ASP.NET", "aiohttp": "aiohttp", "go-swagger": "go-swagger",
+    "httprouter": "httprouter", "wagmi": "wagmi", "rabbitmq": "RabbitMQ", "postgis": "PostGIS",
+    "pgvector": "pgvector", "timescaledb": "TimescaleDB",
 }  # fmt: skip
+# Every name of ours. Any other comes from the project or from a person
+NAMES = {
+    "typescript", *LANGUAGES.values(), *BACKENDS.values(), *WALLETS.values(), *FRONTENDS.values(), *STORES, *EXTENSIONS,
+}  # fmt: skip
+
+
+def spelled(name: str) -> str:
+    return SPELLED.get(name, name.capitalize() if name in NAMES else name)
+
+
+def refused(layer: str, name: str, words: str) -> str:
+    if state(layer, name) == "planned":
+        return f"{words} is not supported yet. It is planned for a later version."
+    return f"{words} is not supported."
 
 
 @dataclass
@@ -219,38 +236,48 @@ class Found:
         """Why this project cannot be tested today. Each is known before any money is spent."""
         if not kind:
             return ["No known framework was found."]
-        if kind not in KINDS:
-            tested = " or ".join(WORDS[k] for k in sorted(KINDS))
+        if state("kind", kind) != "supported":
+            tested = " and ".join(WORDS[k].split(" ", 1)[1] + "s" for k in supported("kind"))
             named = WORDS.get(kind, f'a project of the kind "{kind}"')
-            return [f"Teruji cannot test {named} yet, only {tested}."]
+            return [f"{refused('kind', kind, named[0].upper() + named[1:])} Today Teruji supports {tested}."]
         found = []
-        supported = ", ".join(sorted(DATABASES))
+        databases = ", ".join(map(spelled, supported("database")))
         if not self.database:
             found.append(
-                f"No database was found in the manifests and compose files, and only {supported} is supported."
+                f"No database was found in the manifests and compose files, and only {databases} is supported."
             )
-        elif self.database not in DATABASES:
-            found.append(f"{self.database} is not supported yet, only {supported}.")
+        elif state("database", self.database) != "supported":
+            named = refused("database", self.database, spelled(self.database))
+            found.append(f"{named} Today Teruji supports {databases}.")
         elif self.extension:
             found.append(
-                f"The database image in {self.why['extension']} has {self.extension}. "
-                "Teruji's PostgreSQL does not have that extension yet."
+                f"The database image in {self.why['extension']} has {spelled(self.extension)}, an extension that "
+                "Teruji's PostgreSQL does not have."
             )
         found += [
-            f"{s} is not supported yet. If the app starts and works without it, add --without {s}."
+            f"{refused('service', s, spelled(s))} If the app starts and works without it, add --without {s}."
             for s in self.services
-            if s not in SERVICES
+            if state("service", s) != "supported"
         ]
         return found
+
+    def public(self, kind: str | None) -> dict[str, str]:
+        """What an issue about this project says. Only names of ours, so that it holds nothing of the project."""
+        stack = self.stack(kind)
+        parts = {
+            "kind": [kind if kind in WORDS else "other" if kind else None],
+            "language": [stack["language"]],
+            "framework": [stack["framework"]],
+            "database": [self.database, self.extension],
+            "services": self.services,
+        }
+        ours = {name: ", ".join(v for v in values if v in {*NAMES, *WORDS, "other"}) for name, values in parts.items()}
+        return {name: text or "not found" for name, text in ours.items()}
 
 
 def in_words(kind: str, stack: dict) -> str:
     """What a project is, for a person: an API backend in Go (Echo) with PostgreSQL."""
-    ours = {*LANGUAGES.values(), *BACKENDS.values(), *WALLETS.values(), *FRONTENDS.values(), *STORES}
-    language, framework, database = (
-        SPELLED.get(word, word.capitalize() if word in ours else word)
-        for word in (str(stack.get(k) or "") for k in ("language", "framework", "database"))
-    )
+    language, framework, database = (spelled(str(stack.get(k) or "")) for k in ("language", "framework", "database"))
     text = WORDS.get(kind, kind)
     if language:
         text += f" in {language}" + f" ({framework})" * bool(framework)
@@ -434,6 +461,8 @@ def detect(repo: Path) -> Found:
     found.database = next((s for s in MAIN if s in known), None)
     # SQLite is a file, so it needs nothing.
     others = [s for s in known if s not in (found.database, "sqlite")]
+    if found.database == "mariadb":  # drivers of MySQL speak to it too
+        others = [s for s in others if s != "mysql"]
     found.optional = [s for s in others if s in SQL or s not in stores]
     found.services = [s for s in others if s not in found.optional]
     found.why |= {s: known[s] for s in others}

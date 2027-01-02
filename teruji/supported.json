@@ -1,0 +1,6 @@
+{
+  "kind": {"api-backend": "our sample app"},
+  "language": {"python": "our sample app"},
+  "database": {"postgresql": "our sample app", "mysql": null, "mariadb": null},
+  "service": {"redis": null}
+}

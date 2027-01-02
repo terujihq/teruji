@@ -6,6 +6,8 @@ import tempfile
 from functools import partial
 from pathlib import Path
 from shlex import quote
+from urllib.parse import quote as escaped
+from urllib.parse import urlencode
 
 import yaml
 
@@ -14,16 +16,21 @@ from teruji.check import WORKERS
 from teruji.fix import marked
 from teruji.kit import Kit, SetupError
 from teruji.loop import Settings
-from teruji.pack import FORMAT, KINDS, PERSON, PackError
+from teruji.pack import FORMAT, PERSON, PackError
 from teruji.profile import guide
 from teruji.profile.check import MOST, RUNS, VERDICTS, accept, answer, check_profile, later, promise
-from teruji.profile.detect import Found, detect, in_words
+from teruji.profile.detect import Found, detect, in_words, spelled
 from teruji.profile.draft import SAVED, charge, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
 from teruji.store import Store
+from teruji.supported import state, supported
 from teruji.tools import ready
+from teruji.version import version
 
+ISSUE = "https://github.com/terujihq/teruji/issues/new?"
+EMAIL = "terujihq@proton.me"
+HELP = "https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md"
 say = partial(print, flush=True)  # what reads the output of a long command must see each line at once
 
 
@@ -37,14 +44,43 @@ def look(source: Path, args) -> tuple[Found, str | None, bool]:
     if args.kind and (unlike := found.unlike(args.kind)):
         print(f"\nYou chose {args.kind}, but {unlike}.")
     if problems := found.problems(kind):
-        named = "\n".join(f"- {p}" for p in problems)  # with the names of files of the project
-        print("\nThis cannot be tested yet:\n" + marked(named.encode(errors="backslashreplace")))
+        print("\n" + marked(unsupported(found, kind, problems).encode(errors="backslashreplace")))
+        if args.kind or state("kind", kind) == "supported":  # or else the question follows
+            print(
+                "\nIf you are an agent, show the person this text and the link. Then stop. Do not go around it with "
+                "another kind of\nproject, or with --without for a service that the app needs."
+            )
         return found, kind, False
     if found.drafts:
         lacks = " and ".join(guide.LACKS[name] for name in found.drafts)
         print(f"\nThe project has {lacks}. The profile gets its own, and your project stays as it is.")
         print("`teruji profile guide tests` says how.")
+    language = found.stack(kind)["language"]
+    if language and state("language", language) != "supported":
+        ran = ", ".join(map(spelled, supported("language")))
+        print(
+            f"\nTested with {ran} so far. {spelled(language)} has not been tried yet. Teruji tests over HTTP, so you "
+            "can go on."
+        )
     return found, kind, True
+
+
+def unsupported(found: Found, kind: str | None, problems: list[str]) -> str:
+    """What was seen, what of it is not supported, and two ways to tell us. Has names of files of the project."""
+    about = found.public(kind)
+    title = "Not supported: " + (", ".join(v for v in about.values() if v != "not found") or "no known framework")
+    link = ISSUE + urlencode(
+        {"template": "unsupported.yml", "title": title, **about, "version": version()}, quote_via=escaped
+    )
+    seen = [f"Teruji sees {in_words(kind, found.stack(kind))}."] if kind in found.kinds else []
+    return "\n".join([
+        "Teruji cannot test this project today.", "", *seen, *(f"- {p}" for p in problems), "",
+        "To tell us that you need this, open the link below. It fills in an issue on GitHub, which you can read and "
+        "change before you send it.", f"Or write to {EMAIL}.",
+        f"To add it yourself, read {HELP}", "", link, "",
+        "The link holds the kind of project, its language, framework, database and services, and the version of Teruji."
+        " It holds no name, path or text from your project. Teruji sends nothing by itself.",
+    ])  # fmt: skip
 
 
 def question(found: Found) -> str:
@@ -67,7 +103,7 @@ def cmd_look(args) -> int:
         found, kind, fine = look(repo.export(repo.sha(args.ref), Path(tmp) / "src", skip=secret), args)
     if fine:
         print("\nThis can be tested." + " It has no docs, so ask the person what it promises." * (not found.docs))
-    if not args.kind and (fine or kind not in KINDS):
+    if not args.kind and (fine or state("kind", kind) != "supported"):
         print(f"\n{question(found)}")
     elif fine:
         print("\nA profile's app.yaml starts with these lines. Correct what is wrong in `stack`:\n")

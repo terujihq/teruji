@@ -102,7 +102,7 @@ def test_says_everything_that_is_missing_or_not_supported(tmp_path):
     assert found.drafts == ["Dockerfile", "openapi.yml"]
     assert (found.dockerfile, found.old_openapi) == ("api/Dockerfile", "api/swagger.json")
     text = "\n".join(found.problems(found.kind))
-    for part in ("mysql is not", "--without redis"):
+    for part in ("MySQL is not", "--without redis"):
         assert part in text
 
 
@@ -156,8 +156,14 @@ def test_the_database_of_an_image_with_an_extension_is_not_supported_yet(tmp_pat
     found = project(tmp_path, **{"package.json": package("express", "pg"), "compose.yml": compose})
     assert found.database == "postgresql"
     assert found.problems("api-backend") == [
-        "The database image in compose.yml has pgvector. Teruji's PostgreSQL does not have that extension yet."
+        "The database image in compose.yml has pgvector, an extension that Teruji's PostgreSQL does not have."
     ]
+
+
+def test_mariadb_is_named_even_if_the_driver_is_the_one_of_mysql(tmp_path):
+    compose = "services: {db: {image: 'mariadb:11'}, app: {build: .}}"
+    found = project(tmp_path, **{"package.json": package("express", "mysql2"), "compose.yml": compose})
+    assert found.database == "mariadb" and found.optional == []
 
 
 def test_the_dockerfile_in_the_top_folder_is_the_projects_own(tmp_path):
@@ -244,7 +250,7 @@ def test_says_what_it_cannot_know(tmp_path):
 def test_other_kinds_are_named_but_not_supported(tmp_path):
     found = project(tmp_path, **{"package.json": package("vue")})
     assert found.framework == "vue"
-    assert found.problems(found.kind) == ["Teruji cannot test a web frontend yet, only an API backend."]
+    assert found.problems(found.kind) == ["A web frontend is not supported. Today Teruji supports API backends."]
 
 
 @pytest.mark.parametrize(

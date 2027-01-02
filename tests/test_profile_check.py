@@ -787,11 +787,14 @@ def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, com
         ({"kind": None}, "app.yaml: needs `kind`. "),
         ({"kind": None, "format": None}, "app.yaml: needs `format` and `kind`. "),
         ({"kind": "banana"}, "app.yaml: `kind` must be one of api-backend, wallet-frontend, web-frontend, not banana"),
-        ({"kind": "web-frontend"}, "Teruji cannot test a web frontend yet, only an API backend."),
+        ({"kind": "web-frontend"}, "A web frontend is not supported. Today Teruji supports API backends."),
         ({"format": 2}, "app.yaml: format 2 is not supported, only 1"),
         ({"stack": "go"}, "app.yaml: `stack` must hold"),
         ({"without": "redis"}, "app.yaml: `without` must be a list"),
-        ({"stack": {"database": "mysql"}}, "mysql is not supported yet, only postgresql."),
+        (
+            {"stack": {"database": "mysql"}},
+            "MySQL is not supported yet. It is planned for a later version. Today Teruji supports PostgreSQL.",
+        ),
         ({"kind": ["api-backend", "web-frontend"]}, "web-frontend, not ['api-backend', 'web-frontend']"),
         ({"format": "1"}, "app.yaml: format '1' is not supported, only 1"),
         ({"stack": {"database": ["postgresql", "redis"]}}, "`stack`: `database` must be one name, not ['postgresql'"),
@@ -829,7 +832,7 @@ def test_a_kind_that_the_code_does_not_show_is_said_and_stays(repo, commit, fold
 def test_a_service_that_teruji_lacks_stops_the_check_unless_the_app_runs_without_it(repo, commit, folder, app):
     commit(package__json='{"dependencies": {"express": "1", "pg": "8", "redis": "5"}}')
     done = check_profile(folder, repo)
-    assert "redis is not supported yet" in done.must and app["tries"] == []
+    assert "Redis is not supported yet." in done.must and app["tries"] == []
     assert "`teruji profile look --kind api-backend` says the same" in done.must  # so that nobody is asked again
     say_in_app(folder, without=["redis"])
     assert check_profile(folder, repo).ready
