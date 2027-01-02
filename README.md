@@ -26,7 +26,7 @@ The fixes are commits on a separate branch. Nothing is pushed unless you ask for
 You need [uv](https://docs.astral.sh/uv/), git and a running Docker. We've tried it on a Mac, and only the sample app on Linux. Windows is untried.
 
 ```sh
-uvx --from git+https://github.com/terujihq/teruji teruji try
+uvx teruji try
 ```
 
 This copies our sample blog app, plants a bug that breaks two promises, and finds both. It takes a few minutes, costs nothing and needs no API key. Its report, shortened:
@@ -46,18 +46,18 @@ It works today with API backends that use PostgreSQL. An app that also needs ano
 To see whether your project fits, run this there. It changes nothing:
 
 ```sh
-uvx --from git+https://github.com/terujihq/teruji teruji profile look .
+uvx teruji profile look .
 ```
 
 Then paste this in your coding agent, in your project:
 
 ```text
 Write a Teruji profile for this project.
-Run `uvx --from git+https://github.com/terujihq/teruji teruji profile guide`
+Run `uvx teruji@0.1.0 profile guide`
 and follow all of what it prints.
 ```
 
-Read [what it prints](https://github.com/terujihq/teruji/blob/main/skills/teruji-profile/SKILL.md) first. The [profile](https://teruji.dev/docs/how-it-works#a-promise) holds your promises and their tests, outside your project. If your docs are long, your agent takes only the parts where the most is at stake. For part of our sample app's docs, this took about 45 minutes.
+Read [what it prints](https://github.com/terujihq/teruji/blob/v0.1.0/skills/teruji-profile/SKILL.md) first. The [profile](https://teruji.dev/docs/how-it-works#a-promise) holds your promises and their tests, outside your project. If your docs are long, your agent takes only the parts where the most is at stake. For part of our sample app's docs, this took about 45 minutes.
 
 Then your agent gives you the command that finds the bugs. With `--fix`, it also fixes what it can. [Read the docs](https://teruji.dev/docs/)
 
