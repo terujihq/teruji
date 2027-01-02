@@ -201,10 +201,11 @@ def cmd_check(args) -> int:
         print("Teruji compares the file with the app again when the file changes.")
     if done.tables:
         print("\nA REFUSED REQUEST CHANGED DATA. No page says whether it may, so nobody is asked. Read the code.")
-        print("If the app writes to a table on purpose, such as a last login or a count of failed attempts, name")
-        print("the table under `ignore_tables` in app.yaml. Teruji then no longer watches it, so first look at")
-        print("every request that is listed for it. If the app doesn't do it on purpose, change nothing: it is")
-        print("a bug. Each request is listed once, with a test that sends it.")
+        print("If the app writes to a table on purpose, name it under `ignore_tables` in app.yaml: one column, such as")
+        print("`users.last_login_at`, if only that changes, or the table, such as `login_attempts`, if it gets or")
+        print("loses rows. Teruji then no longer watches it, so first look at every request that is listed for it. If")
+        print("the app doesn't do it on purpose, change nothing: it is a bug. Each request is listed once, with a")
+        print("test that sends it.")
         for table, requests in sorted(done.tables.items()):
             print(f"\n{table}:\n" + "\n".join(f"- {request} ({test})" for request, test in sorted(requests.items())))
     if done.decided:

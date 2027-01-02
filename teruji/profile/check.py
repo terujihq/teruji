@@ -380,6 +380,12 @@ def project(app: dict, found: Found) -> tuple[Found, list[str], list[str]]:
         for key, (shape, words) in SHAPES.items()
         if key in app and not isinstance(app[key], shape)
     ]
+    ignored = app.get("ignore_tables")
+    wrong += [
+        f"app.yaml: ignore_tables: {name!r} must be a table or one column of it, such as users or users.last_login_at"
+        for name in (ignored if isinstance(ignored, list) else [])
+        if not (isinstance(name, str) and re.fullmatch(r"[^.]+(\.[^.]+)?", name))
+    ]
     if found.openapi and "openapi" not in app:
         wrong.append(f"app.yaml: needs `openapi: {found.openapi}`, the project's API file")
     if missing := [key for key in ("format", "kind") if key not in app]:

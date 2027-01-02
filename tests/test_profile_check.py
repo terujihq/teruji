@@ -892,6 +892,9 @@ def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, com
         ({"port": "8000"}, "app.yaml: `port` must be a number, not '8000'"),
         ({"source": "app"}, "app.yaml: `source` must be a list of folders, not 'app'"),
         ({"ignore_tables": "users"}, "app.yaml: `ignore_tables` must be a list of tables, not 'users'"),
+        ({"ignore_tables": ["logins", 5]}, "app.yaml: ignore_tables: 5 must be a table or one column of it, such as"),
+        ({"ignore_tables": ["public.users.seen"]}, "app.yaml: ignore_tables: 'public.users.seen' must be a table or"),
+        ({"ignore_tables": ["users."]}, "app.yaml: ignore_tables: 'users.' must be a table or one column of it"),
         ({"ignore_table": ["users"]}, "app.yaml: unknown key `ignore_table`"),
         ({"kind": None, "ignore_table": []}, "app.yaml: unknown key `ignore_table`"),
     ],
@@ -906,7 +909,7 @@ def test_what_the_profile_says_about_the_project_must_hold(repo, commit, folder,
 def test_the_check_knows_every_key_that_the_guide_shows(repo, commit, folder, app):
     shown = yaml.safe_load(guide.TESTS.partition("```yaml\n")[2].partition("```")[0])
     assert {"port", "seed", "prelude"} < shown.keys()
-    say_in_app(folder, **{**shown, "docs": ["docs.md"], "openapi": "openapi.yml", "ignore_tables": ["logins"]})
+    say_in_app(folder, **{**shown, "docs": ["docs.md"], "openapi": "openapi.yml", "ignore_tables": ["a", "a.b"]})
     assert "app.yaml" not in check_profile(folder, repo).must
 
 
@@ -1014,7 +1017,7 @@ def test_the_check_names_the_way_out_when_a_refused_request_changes_data(
 ):
     app["writes"] = {"reason": WROTE}
     code, text = checked(folder, repo, monkeypatch, capsys)
-    assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`ignore_tables`" in text
+    assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`users.last_login_at`" in text
     assert "\nusers:\n- POST /api/login was rejected with 401 (reason--" in text and "ASK A PERSON" not in text
     assert "- 1 promise where the app refused a request and still changed data" in text
     assert "1 promise straight from the docs" in text

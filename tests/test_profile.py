@@ -503,7 +503,7 @@ def test_an_app_that_leaves_other_data_on_each_start_gets_the_way_out(source, tm
     assert "left different data: cache, stamps." in must and "two resets" not in must
     # Tables that only the health address writes must stay watched, so that way out comes first
     health = Pack(tmp_path / "out").app["health"]
-    assert must.index(f"If GET {health} writes to the database") < must.index("`ignore_tables: [settings]`")
+    assert must.index(f"If GET {health} writes to the database") < must.index("`ignore_tables: [settings, users.")
 
 
 @pytest.mark.parametrize(
@@ -884,7 +884,8 @@ def test_a_look_names_what_the_project_lacks_in_the_words_of_the_guide(repo, tmp
 def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys):
     assert run(monkeypatch, "guide", "tests") == 0
     guide = " ".join(capsys.readouterr().out.split())
-    assert "is used in place of the project's own" in guide and "`ignore_tables: [login_attempts]`" in guide
+    assert "is used in place of the project's own" in guide
+    assert "`ignore_tables: [login_attempts, users.last_login_at]`" in guide
     assert "what the app writes on purpose even for a request that it refuses" in guide
     assert "let an earlier step make that request" in guide and "once the app is up, and that writes nothing" in guide
     assert '`migrate: ""`' in guide and "format: 1" in guide and "kind: api-backend" in guide

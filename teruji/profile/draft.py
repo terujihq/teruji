@@ -291,7 +291,8 @@ RESETS = "two resets gave different data"  # as `teruji.check` says it. The name
 DIFFERENT = (
     "The app started twice on the same fresh database and left different data{}. If GET {} writes to the database, "
     "give `health` another address. If the app writes something by chance when it starts, such as an admin with a "
-    "random password or the time, name those tables in app.yaml, and they are not watched: `ignore_tables: [settings]`."
+    "random password or the time, name those tables or single columns in app.yaml, and they are not watched: "
+    "`ignore_tables: [settings, users.created_at]`."
 )
 
 

@@ -72,7 +72,8 @@ the seed has no users, let the prelude steps register them. An app that migrates
 A refused request must change nothing in the database, and two fresh starts must leave the same data. Before the \
 first check, see in the code what the app writes on purpose even for a request that it refuses, such as a count of \
 failed logins or a cache of sessions, and what differs on each start, such as an admin with a random password. Name \
-those tables and no others, because they are then not watched: `ignore_tables: [login_attempts]`. If the app creates \
+that and nothing else, because it is then not watched: `ignore_tables: [login_attempts, users.last_login_at]`. Name \
+one column if only its value changes, and the whole table if it gets or loses rows. If the app creates \
 something at a user's first request, such as a personal folder, let an earlier step make that request, so that the \
 refused one changes nothing.
 
