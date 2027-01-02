@@ -32,6 +32,8 @@ from teruji.version import version
 
 ISSUE = "https://github.com/terujihq/teruji/issues/new?"
 EMAIL = "terujihq@proton.me"
+# A word such as `app` alone was read as the side that is right
+WRONG = {"app-is-wrong": "app", "docs-are-wrong": "docs"}
 HELP = "https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md"
 
 
@@ -301,13 +303,14 @@ def cmd_accept(args) -> int:
 
 
 def cmd_answer(args) -> int:
-    if args.verdict == "app" and args.today:
-        raise PackError("--today goes with `docs`. With `app`, the docs say what is right")
-    answer(args.profile, args.promise, args.verdict, args.asked, args.said)
-    print(f"{args.promise}: {VERDICTS[args.verdict]}. Asked again when its quote or its tests change.")
+    verdict = WRONG[args.verdict]
+    if verdict == "app" and args.today:
+        raise PackError("--today goes with `docs-are-wrong`. With `app-is-wrong`, the docs say what is right")
+    answer(args.profile, args.promise, verdict, args.asked, args.said)
+    print(f"{args.promise}: {VERDICTS[verdict]}. Asked again when its quote or its tests change.")
     if args.today:
         return keep(args.profile, args.today)
-    if args.verdict == "docs":
+    if verdict == "docs":
         print("Nothing tests this from now on. If the person said what is right today, run this again with --today.")
     return 0
 
@@ -411,10 +414,10 @@ def add(parser: argparse.ArgumentParser) -> None:
     told = command("answer", cmd_answer, "keep what a person said where the docs and the app disagree")
     told.add_argument("profile", type=Path, help="folder of the profile")
     told.add_argument("promise", help="the name of its file, without .yml")
-    told.add_argument("verdict", choices=VERDICTS, help="which one is wrong")
+    told.add_argument("verdict", choices=WRONG, help="which side is wrong")
     told.add_argument("--asked", required=True, help="the question with its choices, as the person saw it")
     told.add_argument("--said", required=True, help="the person's reply, word for word")
-    told.add_argument("--today", help="with `docs`: what is right today, as the chosen answer said it")
+    told.add_argument("--today", help="with `docs-are-wrong`: what is right today, as the chosen answer said it")
 
     aside = command("later", cmd_later, "put disagreements aside until the next run is over")
     aside.add_argument("profile", type=Path, help="folder of the profile")

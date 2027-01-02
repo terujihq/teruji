@@ -459,6 +459,27 @@ def test_an_answer_keeps_the_question(folder):
     assert (kept["verdict"], kept["said"]) == ("app", "A") and "B. The app." in kept["asked"]
 
 
+@pytest.mark.parametrize(
+    ("typed", "kept", "told"),
+    [("app-is-wrong", "app", "the app is wrong"), ("docs-are-wrong", "docs", "the docs are out of date")],
+)
+def test_the_word_of_an_answer_says_which_side_is_wrong(folder, monkeypatch, capsys, typed, kept, told):
+    command = ["teruji", "profile", "answer", str(folder), "reason", typed, "--asked", "A or B?", "--said", "A"]
+    monkeypatch.setattr("sys.argv", command)
+    assert main() == 0 and f"reason: {told}." in capsys.readouterr().out
+    assert json.loads((folder / "answers.json").read_text())["reason"]["verdict"] == kept
+
+
+@pytest.mark.parametrize("typed", ["app", "docs"])
+def test_the_name_of_a_side_alone_is_no_answer(folder, monkeypatch, capsys, typed):
+    command = ["teruji", "profile", "answer", str(folder), "reason", typed, "--asked", "A or B?", "--said", "A"]
+    monkeypatch.setattr("sys.argv", command)
+    with pytest.raises(SystemExit):
+        main()
+    said = capsys.readouterr().err
+    assert "app-is-wrong" in said and "docs-are-wrong" in said and not (folder / "answers.json").exists()
+
+
 def test_a_profile_belongs_to_one_project(repo, commit, folder, app, tmp_path):
     check_profile(folder, repo)
     other = Repo(shutil.copytree(repo.path, tmp_path / "other.git"))
@@ -1089,7 +1110,7 @@ def test_a_file_in_the_profile_that_nothing_reads_is_named(repo, commit, folder,
     [
         "promise . words",
         "later . price",
-        "answer . price app --asked q --said a",
+        "answer . price app-is-wrong --asked q --said a",
         "accept .",
         "check . --repo .",
         "check missing --repo .",
@@ -1145,7 +1166,7 @@ def test_no_command_goes_through_a_link_to_a_profile(command, repo, commit, fold
     link.symlink_to(folder)
     given = {
         "check": ["--repo", str(repo.path)],
-        "answer": ["price", "app", "--asked", "Which is right? A or B", "--said", "A"],
+        "answer": ["price", "app-is-wrong", "--asked", "Which is right? A or B", "--said", "A"],
         "later": ["price"],
         "accept": [],
         "promise": ["Refunds need no reason."],

@@ -893,9 +893,9 @@ def test_the_skill_asks_for_a_pull_request_from_the_runs_of_the_profile(tmp_path
 
 def test_an_answer_says_what_is_right_today_only_for_old_docs(tmp_path, monkeypatch, capsys):
     write_draft(tmp_path, right=RULE)
-    args = ["answer", tmp_path, "right", "docs", "--asked", "A or B?", "--said", "B"]
+    args = ["answer", tmp_path, "right", "docs-are-wrong", "--asked", "A or B?", "--said", "B"]
     assert run(monkeypatch, *args) == 0 and "Nothing tests this" in capsys.readouterr().out
     assert run(monkeypatch, *args, "--today", "Be left.") == 0
     assert "Be left." in capsys.readouterr().out and "Be left." in (tmp_path / "promises.md").read_text()
-    args[3] = "app"
+    args[3] = "app-is-wrong"
     assert run(monkeypatch, *args, "--today", "Be left.") == 2
