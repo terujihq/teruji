@@ -2,7 +2,7 @@
 
 What changes for people who use Teruji, newest first. The form is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0] - 2027-01-02
 
 Makes your code keep its promises. Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise.
 
