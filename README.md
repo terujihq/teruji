@@ -19,7 +19,7 @@ Your own coding agent writes tests for such promises. Then Teruji takes up to fo
 | 3. Revalidate | Plain code decides. The fixed app must pass the tests, and also extra tests that the model didn't see when it wrote the fix. |
 | 4. Discover | The model suggests new tests around each fix. |
 
-The fixes are commits on a separate branch. Nothing is pushed unless you ask for it. You choose which fixes you merge, and which new tests join. [How it works](https://teruji.dev/docs/how-it-works)
+The fixes are commits on a separate branch. Nothing is pushed unless you ask for it. You choose which fixes you merge, and which new tests join. [How it works](https://docs.teruji.dev/how-it-works)
 
 ## Try it
 
@@ -37,11 +37,11 @@ This copies our sample blog app, plants a bug that breaks two promises, and find
 - draft-private--another-user: status should be 404, but is 200
 ```
 
-To see the fix too, [save an API key](https://teruji.dev/docs/#3-fix-them) and add `--fix`. [Our run](https://teruji.dev/docs/how-it-works#a-fix-from-our-own-run) cost $0.83.
+To see the fix too, [save an API key](https://docs.teruji.dev/#3-fix-them) and add `--fix`. [Our run](https://docs.teruji.dev/how-it-works#a-fix-from-our-own-run) cost $0.83.
 
 ## Use it on your own app
 
-It works today with API backends that use PostgreSQL. An app that also needs another service, such as a cache, doesn't work yet. Your app must be in git, with its README or docs in the same repository. We've only tried Python. [Limits](https://teruji.dev/docs/limits#what-works-today)
+It works today with API backends that use PostgreSQL. An app that also needs another service, such as a cache, doesn't work yet. Your app must be in git, with its README or docs in the same repository. We've only tried Python. [Limits](https://docs.teruji.dev/limits#what-works-today)
 
 To see whether your project fits, run this there. It changes nothing:
 
@@ -57,9 +57,9 @@ Run `uvx teruji@0.1.0 profile guide`
 and follow all of what it prints.
 ```
 
-Read [what it prints](https://github.com/terujihq/teruji/blob/v0.1.0/skills/teruji-profile/SKILL.md) first. The [profile](https://teruji.dev/docs/how-it-works#a-promise) holds your promises and their tests, outside your project. If your docs are long, your agent takes only the parts where the most is at stake. For part of our sample app's docs, this took about 45 minutes.
+Read [what it prints](https://github.com/terujihq/teruji/blob/v0.1.0/skills/teruji-profile/SKILL.md) first. The [profile](https://docs.teruji.dev/how-it-works#a-promise) holds your promises and their tests, outside your project. If your docs are long, your agent takes only the parts where the most is at stake. For part of our sample app's docs, this took about 45 minutes.
 
-Then your agent gives you the command that finds the bugs. With `--fix`, it also fixes what it can. [Read the docs](https://teruji.dev/docs/)
+Then your agent gives you the command that finds the bugs. With `--fix`, it also fixes what it can. [Read the docs](https://docs.teruji.dev/)
 
 ## What it costs, and where your code goes
 
@@ -69,9 +69,9 @@ The model writes the fixes, reviews them and suggests new tests. It doesn't run 
 |---|---|---|
 | Your agent writes the tests | What your agent costs you | To the company behind it |
 | Teruji finds the bugs | Nothing | Nowhere |
-| The model writes fixes, if you want | You pay for the model, with your own API key | To the company that runs it. The model can read [almost every file in the commit that you test](https://teruji.dev/docs/limits#where-your-code-goes) |
+| The model writes fixes, if you want | You pay for the model, with your own API key | To the company that runs it. The model can read [almost every file in the commit that you test](https://docs.teruji.dev/limits#where-your-code-goes) |
 
-Teruji stops a run when the cost it has counted reaches $50, or your own limit. A run [can still cost more](https://teruji.dev/docs/limits#what-it-can-cost).
+Teruji stops a run when the cost it has counted reaches $50, or your own limit. A run [can still cost more](https://docs.teruji.dev/limits#what-it-can-cost).
 
 Teruji itself is free, and sends nothing to us.
 
