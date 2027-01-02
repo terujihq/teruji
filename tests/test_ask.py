@@ -239,6 +239,7 @@ def start(tmp_path, monkeypatch):
     (tmp_path / "key").write_text("sk-ant-made-up")
     monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "key")
     monkeypatch.setattr(agents, "docker", lambda *args, **options: words.extend(args) or SimpleNamespace(stdout=""))
+    monkeypatch.setattr(agents, "remove", lambda name: None)
 
     def start(models=None, max_usd=1):
         del words[:]

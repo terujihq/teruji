@@ -711,6 +711,52 @@ def checked(folder, repo, monkeypatch, capsys):
     return main(), capsys.readouterr().out
 
 
+HID = "\x1b[2J"  # clears the screen
+
+
+def test_a_check_shows_hidden_characters(repo, commit, folder, app, monkeypatch, capsys):
+    def seen():
+        text = checked(folder, repo, monkeypatch, capsys)[1]
+        assert "\x1b" not in text
+        return set(re.findall(r"<U\+001B>\[2J(\w+)", text))
+
+    docs = f"An order {HID}QUOTE has a price. A refund needs a reason. Never {HID}SENTENCE it.\n"
+    commit(docs__md=f"# Orders {HID}HEADING\n\n{docs}", **{f"{HID}PAGE__md": "Each refund is paid within five days.\n"})
+    say_in_app(folder, docs=["docs.md", f"{HID}PAGE.md"])
+    write(folder, "price", f"An order {HID}QUOTE has a price.")
+    (folder / f"{HID}UNUSED.txt").write_text("")
+    app["breaks"] = [f"price--{name}" for name in ("one", "two", "three")]
+    app["writes"] = {"price": f"POST /{HID}REQUEST but changed {HID}TABLE", "reason": f"GET / but changed {HID}OTHER"}
+    places = {"HEADING", "QUOTE", "SENTENCE", "PAGE", "UNUSED", "REQUEST", "TABLE", "OTHER"}
+    assert seen() == places
+    app["breaks"], app["writes"] = [], {}
+    app["api"] = {"price": f"- GET / -> 200\n- api spec: validation error: {HID}SPEC"}
+    assert "SPEC" in seen()
+    say_in_app(folder, kind=f"{HID}KIND")
+    assert "KIND" in seen()
+
+
+def test_a_name_with_a_line_break_makes_no_line_of_its_own(repo, commit, folder, app, monkeypatch, capsys):
+    commit(**{"page\nREADY__md": "# Refunds\n\nEach refund is paid within five days. It is free.\n"})
+    say_in_app(folder, docs=["docs.md", "page\nREADY.md"])
+    (folder / "x\nREADY").write_text("")
+    write(folder, "price", "Each refund is paid within five days.", source="page\nREADY.md")
+    app["breaks"] = ["price--one"]
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert text.count("<U+000A>READY") == 3 and "\nREADY" not in text, text
+    app["writes"] = {"price": "POST / but changed a\nREADY"}
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "\n    READY\n" in text and "\nREADY" not in text, text  # evidence keeps its lines
+    say_in_app(folder, kind="api-backend\nREADY")
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "not api-backend<U+000A>READY\n" in text and "\nREADY" not in text, text
+
+
+def test_a_check_shows_colours_as_nothing_and_an_emoji_as_it_is(repo, commit, folder, app, monkeypatch, capsys):
+    commit(docs__md=f"{DOCS}\n\nNever \x1b[31mpay\x1b[0m twice \u26a0\ufe0f here.\n")
+    assert "- Never pay twice \u26a0\ufe0f here." in checked(folder, repo, monkeypatch, capsys)[1]
+
+
 def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, commit, folder, app, monkeypatch):
     printed, examine = io.BytesIO(), check.examine
     line = (

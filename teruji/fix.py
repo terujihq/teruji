@@ -123,6 +123,23 @@ def marked(change: bytes) -> str:
     )
 
 
+def harmless(text: str) -> str:
+    """Text that a terminal only shows. It can quote a project, a profile or the log of an app."""
+    text = marked(re.sub(r"\x1b\[[0-9;]*m", "", text).encode(errors="backslashreplace"))  # colours are no harm
+    # Half of many an emoji. A quote of the docs is copied from here, and with a mark in it nothing would find it
+    return re.sub(r"(?<=[^\x00-\x7f])<U\+FE0F>|<U\+FE0F>(?=\u20e3)", "\ufe0f", text)
+
+
+def in_line(text: str) -> str:
+    """A text of others inside a line of ours. With a line break, the rest of it would look like a line of ours."""
+    return harmless(text).replace("\n", "<U+000A>")
+
+
+def set_in(text: str) -> str:
+    """A text of others that has several lines, such as a log. No line of ours begins with four spaces."""
+    return harmless(text).replace("\n", "\n    ")
+
+
 def line_count(change: str) -> int:
     """How many lines of code a change adds and removes. Some languages end a line where git does not."""
     files = (file.partition("\n@@")[2] for file in change.split("\ndiff "))  # above the first @@ are only names

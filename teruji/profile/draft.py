@@ -9,6 +9,7 @@ import yaml
 
 from teruji.agents import SUMMARY, Agents, Answer, ModelError, secret
 from teruji.check import WORKERS, check
+from teruji.fix import in_line, set_in
 from teruji.kit import AppWontStart, Kit
 from teruji.pack import LARGEST, PROMISES, Pack, PackError, read_yaml, readable, require_little, squash
 from teruji.profile import guide
@@ -201,7 +202,7 @@ def write(path: Path, data: dict) -> None:
 
 def listed(title: str, items: list[str]) -> list[str]:
     more = [f"- and {len(items) - SHOWN} more"] if len(items) > SHOWN else []
-    return [title + "\n" + "\n".join([f"- {i}" for i in items[:SHOWN]] + more)] if items else []
+    return [title + "\n" + "\n".join([f"- {set_in(i)}" for i in items[:SHOWN]] + more)] if items else []
 
 
 RESETS = "two resets gave different data"  # as `teruji.check` says it. The names of the tables can follow
@@ -226,19 +227,20 @@ def examine(
     except AppWontStart as exc:
         if exc.stage == "start":
             return (
-                f"The app gave no answer below 500 to GET {pack.app['health']} on port {pack.app['port']}. If its log "
-                "below shows no error, it listens on another port, or only on 127.0.0.1 inside its container: it must "
+                f"The app gave no answer below 500 to GET {in_line(str(pack.app['health']))} on port "
+                f"{pack.app['port']}. If its log below shows no error, it listens on another port, or only on "
+                "127.0.0.1 inside its container: it must "
                 "listen on 0.0.0.0. If the project's own Dockerfile starts it that way, write a Dockerfile beside "
-                f"app.yaml. It is used in its place, and the project stays as it is. {exc}"
+                f"app.yaml. It is used in its place, and the project stays as it is. {set_in(str(exc))}"
             ), {}
         if exc.stage != "build":
-            return f"The app does not start with what you wrote. {exc}", {}
+            return f"The app does not start with what you wrote. {set_in(str(exc))}", {}
         if (out / "Dockerfile").is_file():
-            return f"The app cannot be built from the Dockerfile that you wrote. {exc}", {}
+            return f"The app cannot be built from the Dockerfile that you wrote. {set_in(str(exc))}", {}
         return (
             "The app cannot be built from the project's own Dockerfile. If that one needs what is not in the "
             "repository, such as a program that another step builds, write a Dockerfile beside app.yaml. It is used "
-            f"in its place, and the project stays as it is. {exc}"
+            f"in its place, and the project stays as it is. {set_in(str(exc))}"
         ), {}
     broken = {b["scenario"]: b for b in found["broken"]}
     # Such a file describes the code, so an answer that differs from it is a mistake in the file and never a bug
@@ -246,7 +248,7 @@ def examine(
     must = [
         *listed("The profile is not valid.", [p for p in found["problems"] if not p.startswith(RESETS)]),
         *[
-            DIFFERENT.format(p.removeprefix(RESETS), pack.app["health"])
+            in_line(DIFFERENT.format(p.removeprefix(RESETS), pack.app["health"]))
             for p in found["problems"]
             if p.startswith(RESETS)
         ],
@@ -294,7 +296,7 @@ def draft(
     else:
         session, spent, prompt = None, 0.0, first_prompt(found, kind, withheld := hidden_from_ai(repo))
         if withheld:
-            say(f"Not shown to the model: {withheld}")
+            say(in_line(f"Not shown to the model: {withheld}"))
         (folder / "pack/promises").mkdir(parents=True)
         evidence.mkdir()
         shutil.copytree(repo, folder / "repo", ignore=lambda _, names: {n for n in names if secret(n)})
@@ -320,7 +322,7 @@ def draft(
             save(answer)
             session, spent = answer.session, answer.total_usd
             if answer.data is None:
-                say(f"The profiler did not finish: {answer.problem}")
+                say(f"The profiler did not finish: {set_in(answer.problem)}")
                 return False, answers
         sizes = {p: p.stat().st_size for p in (folder / "pack").rglob("*") if p.is_file()}
         written = {p: p.read_bytes() if size <= LARGEST else size for p, size in sizes.items()}
@@ -333,7 +335,7 @@ def draft(
             expand(folder / "pack", repo, out, profile)
             must, broken = examine(kit_for, out, repo, settled, found.spec_from_code, workers)
         except PackError as exc:
-            must, broken = f"The pack is not valid. {exc}", {}
+            must, broken = f"The pack is not valid. {set_in(str(exc))}", {}
         # Asked once. A failure that the agent then keeps is a bug, or a question for the person who approves.
         new = [name for name in broken if name not in questioned]
         doubts = [f"{name}\n{broken[name]['shown']}" for name in new]

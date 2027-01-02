@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -254,3 +255,22 @@ def test_the_report_says_how_to_accept_a_test(tmp_path):
     (tmp_path / "promises").mkdir()
     text = "\n".join(suggested([case], tmp_path / "pack"))
     assert f"teruji profile accept {tmp_path}" in text and "such as rule--new" in text and "approve" not in text
+
+
+def test_a_report_shows_hidden_characters(run, tmp_path):
+    store, bug, _ = run
+    (tmp_path / "rules.yaml").write_text(r'private: {source: "\e[2Jdocs.md", quote: "Only \e[2Jits author."}')
+    bug("private--visitor", "private", reason="\x1b[2Jtoo hard")
+    text = report(store, "r1")
+    assert "\x1b" not in text and text.count("<U+001B>[2J") == 3
+
+
+def test_a_text_with_a_line_break_makes_no_line_of_its_own_in_a_report(run, tmp_path):
+    store, bug, _ = run
+    (tmp_path / "rules.yaml").write_text(r'private: {source: "docs.md\n## FAKE", quote: "Only its\nauthor."}')
+    bug("private--visitor", "private", reason="too\n- FAKE hard")
+    case = {"name": "new", "file": "new.yml", "desc": "Try\n## FAKE", "now": 0, "before": 0}
+    bug_id = store.row("select id from bugs")["id"]
+    store.add("suggestions", run_id="r1", bug_id=bug_id, cases=[case])
+    text = report(store, "r1")
+    assert text.count("<U+000A>") == 3 and not re.search("^[#-]+ FAKE", text, re.MULTILINE), text
