@@ -16,7 +16,7 @@ import yaml
 from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
 from teruji.fix import harmless, in_line, marked, set_in
-from teruji.kit import Kit, SetupError
+from teruji.kit import CACHE, Kit, SetupError
 from teruji.loop import Settings
 from teruji.pack import FORMAT, PERSON, PackError
 from teruji.profile import guide
@@ -368,6 +368,15 @@ def cmd_write(args) -> int:
 def run(args) -> int:
     try:
         return args.do(args)
+    except PermissionError as exc:
+        file = Path(exc.filename).absolute() if isinstance(exc.filename, str | Path) else None
+        ours = [CACHE, *[args.profile.absolute()] * hasattr(args, "profile")]
+        if not (file and any(file.is_relative_to(folder) for folder in ours)):
+            raise
+        raise SetupError(
+            f"no permission for {exc.filename}. If an agent runs this in a sandbox, run the command alone, "
+            "outside the sandbox"
+        ) from exc
     except RuntimeError as exc:  # such as from git
         raise SetupError(str(exc)) from exc
 

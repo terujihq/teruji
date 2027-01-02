@@ -778,6 +778,28 @@ def test_a_check_shows_colours_as_nothing_and_an_emoji_as_it_is(repo, commit, fo
     assert "- Never pay twice \u26a0\ufe0f here." in checked(folder, repo, monkeypatch, capsys)[1]
 
 
+def test_a_closed_folder_is_no_fault_in_teruji(repo, commit, folder, app, monkeypatch, capsys):
+    folder.chmod(0o500)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
+    code, said = main(), capsys.readouterr().err
+    folder.chmod(0o700)
+    assert code == 2 and said == (
+        f"teruji: no permission for {folder / '.state'}. If an agent runs this in a sandbox, run the command alone, "
+        "outside the sandbox\n"
+    )
+
+
+@pytest.mark.parametrize("named", [(), ("/elsewhere/file",), (7,)])
+def test_another_missing_permission_is_still_a_fault_in_teruji(folder, monkeypatch, capsys, named):
+    def refused(*_):
+        raise PermissionError(1, "Operation not permitted", *named)
+
+    monkeypatch.setattr("teruji.profile.cli.later", refused)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "later", str(folder), "price"])
+    code, said = main(), capsys.readouterr().err
+    assert code == 2 and "a fault in Teruji itself: PermissionError" in said and "sandbox" not in said
+
+
 def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, commit, folder, app, monkeypatch):
     printed, examine = io.BytesIO(), check.examine
     line = (
