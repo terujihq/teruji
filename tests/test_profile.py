@@ -10,7 +10,9 @@ from contextlib import nullcontext
 from dataclasses import replace
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 import yaml
@@ -23,6 +25,7 @@ from teruji.kit.proxy import STEP, Proxy
 from teruji.pack import Pack, PackError
 from teruji.profile import cli, draft, guide
 from teruji.profile.detect import Found, spec
+from teruji.version import version
 
 TEST = {"desc": "x", "expect": 404, "steps": {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "true"}}}
 RULE = {
@@ -567,12 +570,18 @@ def test_a_chosen_kind_is_compared_with_the_code(backend, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    ("kind", "words"), [("web-frontend", "a web frontend"), ("iOS app", 'a project of the kind "ios-app"')]
+    ("kind", "words"),
+    [
+        ("web-frontend", "A web frontend"),
+        ("iOS app", 'A project of the kind "ios-app"'),
+        ("PostgreSQL", 'A project of the kind "postgresql"'),
+        ("redis", 'A project of the kind "redis"'),
+    ],
 )
 def test_who_names_another_kind_hears_that_it_cannot_be_tested_yet(backend, monkeypatch, capsys, kind, words):
     assert run(monkeypatch, "look", backend.path, "--without", "redis", "--kind", kind) == 1
     text = capsys.readouterr().out
-    assert f"Teruji cannot test {words} yet, only an API backend." in text
+    assert f"- {words} is not supported. Today Teruji supports API backends." in text
     assert "--kind" not in text and "format: 1" not in text
 
 
@@ -615,6 +624,113 @@ def test_what_stops_the_project_comes_before_the_question(backend, monkeypatch, 
     assert run(monkeypatch, "look", backend.path) == 1
     text = capsys.readouterr().out
     assert "add --without redis" in text and "Is that right?" not in text
+
+
+def told(text):
+    """The fields that the link in the text fills in."""
+    (link,) = [line for line in text.splitlines() if line.startswith("https://")]
+    assert link.startswith("https://github.com/terujihq/teruji/issues/new?template=unsupported.yml&")
+    return dict(parse_qsl(urlsplit(link).query))
+
+
+def test_an_unsupported_project_ends_with_what_is_planned_and_two_ways_to_tell_us(
+    backend, tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "mysql2": "3", "redis": "5"}}')
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "With MySQL"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert "Teruji sees an API backend in JavaScript (Express) with MySQL." in text
+    assert "- MySQL is not supported yet. It is planned for a later version. Today Teruji supports PostgreSQL." in text
+    assert (
+        "- Redis is not supported yet. It is planned for a later version. If the app starts and works without it"
+        in text
+    )
+    assert "terujihq@proton.me" in text and "Teruji sends nothing by itself" in text
+    assert "To add it yourself, read https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md" in text
+    assert "Then stop." in text and "Is that right?" not in text
+    assert told(text) == {
+        "template": "unsupported.yml", "title": "Not supported: api-backend, javascript, express, mysql, redis",
+        "kind": "api-backend", "language": "javascript", "framework": "express", "database": "mysql",
+        "services": "redis", "version": version(),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("driver", "service", "words"),
+    [
+        (
+            "mariadb",
+            "redis",
+            ("- MariaDB is not supported yet. It is planned", "- Redis is not supported yet. It is planned"),
+        ),
+        ("mongoose", "kafkajs", ("- MongoDB is not supported. Today Teruji", "- Kafka is not supported. If the app")),
+    ],
+)
+def test_only_what_is_planned_is_called_planned(backend, tmp_path, monkeypatch, capsys, driver, service, words):
+    needs = {"express": "1", driver: "1", service: "1"}
+    (tmp_path / "src/package.json").write_text(json.dumps({"dependencies": needs}))
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Another database"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert all(part in text for part in words) and "https://" in text
+
+
+@pytest.mark.parametrize(("manifest", "untried"), [("requirements.txt", ""), ("go.mod", "Go")])
+def test_a_language_that_was_not_tried_is_said_and_does_not_stop(
+    backend, tmp_path, monkeypatch, capsys, manifest, untried
+):
+    (tmp_path / "src/package.json").unlink()
+    (tmp_path / "src" / manifest).write_text("psycopg\n" if not untried else "require github.com/lib/pq v1.10.0\n")
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Another language"))
+    assert run(monkeypatch, "look", backend.path) == 0
+    line = "Tested with Python so far. Go has not been tried yet. Teruji tests over HTTP, so you can go on."
+    assert (line in capsys.readouterr().out) == bool(untried)
+
+
+def test_the_link_holds_no_word_of_the_project_or_the_person(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/secret-shop").mkdir()
+    (tmp_path / "src/secret-shop/schema.prisma").write_text('datasource db {\n  provider = "acmedb"\n}')
+    (tmp_path / "src/secret-shop/compose.yml").write_text("services: {db: {image: acme/pgvector}}")
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "With a database of its own"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert "acmedb is not supported. If" in text and "secret-shop/compose.yml has pgvector" in text
+    fields = told(text)
+    assert (fields["database"], fields["services"]) == ("postgresql, pgvector", "redis")
+    assert "acme" not in str(fields) and "secret" not in str(fields)
+    assert run(monkeypatch, "look", backend.path, "--kind", "Acme billing") == 1
+    text = capsys.readouterr().out
+    assert told(text)["kind"] == "other" and "planned" not in text and "Teruji sees" not in text
+
+
+def test_an_unsupported_kind_is_refused_and_the_person_may_still_correct_it(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/package.json").write_text('{"dependencies": {"next": "1"}}')
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "A website"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert "- A web frontend is not supported. Today Teruji supports API backends." in text
+    assert told(text)["kind"] == "web-frontend" and "Then stop." not in text
+    assert text.index("https://") < text.index("Is that right?")
+
+
+def test_without_a_known_framework_the_reason_is_said_once(backend, tmp_path, monkeypatch, capsys):
+    for name in ("package.json", "Dockerfile"):
+        (tmp_path / "src" / name).unlink()
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Only docs"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert "cannot test this project today.\n\n- No known framework was found.\n\nTo tell us" in text
+    fields = told(text)
+    assert (fields["title"], fields["kind"]) == ("Not supported: no known framework", "not found")
+    assert "planned" not in text
+
+
+def test_the_issue_form_has_a_field_for_each_part_of_the_link(backend, monkeypatch, capsys):
+    form = yaml.safe_load((Path(__file__).parents[1] / ".github/ISSUE_TEMPLATE/unsupported.yml").read_text())
+    run(monkeypatch, "look", backend.path)
+    fields = told(capsys.readouterr().out)
+    assert {part["id"] for part in form["body"] if part["type"] == "input"} == fields.keys() - {"template", "title"}
 
 
 @pytest.mark.parametrize("command", [["look"], ["write", "out"]])
@@ -691,7 +807,7 @@ def test_a_name_from_the_project_does_nothing_to_the_terminal(backend, tmp_path,
     (tmp_path / "src/\x1b[2Jdb/compose.yml").write_text("services: {db: {image: postgis/postgis}}")
     backend.set_branch("main", backend.commit("main", tmp_path / "src", "With PostGIS"))
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 1
-    assert "The database image in <U+001B>[2Jdb/compose.yml has postgis." in capsys.readouterr().out
+    assert "The database image in <U+001B>[2Jdb/compose.yml has PostGIS, an extension that" in capsys.readouterr().out
 
 
 def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monkeypatch, capsys):

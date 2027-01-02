@@ -8,7 +8,7 @@ Promises that cannot run are money wasted.
 
 ## Decision
 
-`teruji profile look` is free. `look` and `check` take the kind of project from the code, and the person can name it with `--kind`. `look` says so when the code looks like another kind. A project that cannot be tested yet stops with the reasons, before anything is spent. `look` does not repair it.
+`teruji profile look` is free. `look` and `check` take the kind of project from the code, and the person can name it with `--kind`. `look` says so when the code looks like another kind. A project that cannot be tested yet stops with the reasons, before anything is spent. `look` does not repair it. It says what is not supported and whether that is planned, and gives a link that fills in an issue, and an email address. The link holds only names from our own tables, and Teruji sends nothing by itself.
 
 `teruji profile write` names the kind and asks before it spends money. It stops at `--max-usd`, $10 by default. The cap counts every finished call of the draft, also when `--resume` goes on with one that stopped. A call that was cut off is not counted.
 

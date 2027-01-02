@@ -32,8 +32,6 @@ START_SECONDS = 60
 SCENARIO_SECONDS = 60
 ANSWER_SECONDS = 30  # for one request
 CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
-DATABASES = {"postgresql"}
-SERVICES: set[str] = set()  # what else can run next to an app
 
 
 def contained(memory: str = "512m") -> list[str]:
