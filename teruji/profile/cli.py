@@ -16,7 +16,7 @@ import yaml
 from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
 from teruji.fix import harmless, in_line, marked, set_in
-from teruji.kit import Kit, SetupError
+from teruji.kit import CACHE, Kit, SetupError
 from teruji.loop import Settings
 from teruji.pack import FORMAT, PERSON, PackError
 from teruji.profile import guide
@@ -32,6 +32,8 @@ from teruji.version import version
 
 ISSUE = "https://github.com/terujihq/teruji/issues/new?"
 EMAIL = "terujihq@proton.me"
+# A word such as `app` alone was read as the side that is right
+WRONG = {"app-is-wrong": "app", "docs-are-wrong": "docs"}
 HELP = "https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md"
 
 
@@ -199,10 +201,11 @@ def cmd_check(args) -> int:
         print("Teruji compares the file with the app again when the file changes.")
     if done.tables:
         print("\nA REFUSED REQUEST CHANGED DATA. No page says whether it may, so nobody is asked. Read the code.")
-        print("If the app writes to a table on purpose, such as a last login or a count of failed attempts, name")
-        print("the table under `ignore_tables` in app.yaml. Teruji then no longer watches it, so first look at")
-        print("every request that is listed for it. If the app doesn't do it on purpose, change nothing: it is")
-        print("a bug. Each request is listed once, with a test that sends it.")
+        print("If the app writes to a table on purpose, name it under `ignore_tables` in app.yaml: one column, such as")
+        print("`users.last_login_at`, if only that changes, or the table, such as `login_attempts`, if it gets or")
+        print("loses rows. Teruji then no longer watches it, so first look at every request that is listed for it. If")
+        print("the app doesn't do it on purpose, change nothing: it is a bug. Each request is listed once, with a")
+        print("test that sends it.")
         for table, requests in sorted(done.tables.items()):
             print(f"\n{table}:\n" + "\n".join(f"- {request} ({test})" for request, test in sorted(requests.items())))
     if done.decided:
@@ -301,13 +304,14 @@ def cmd_accept(args) -> int:
 
 
 def cmd_answer(args) -> int:
-    if args.verdict == "app" and args.today:
-        raise PackError("--today goes with `docs`. With `app`, the docs say what is right")
-    answer(args.profile, args.promise, args.verdict, args.asked, args.said)
-    print(f"{args.promise}: {VERDICTS[args.verdict]}. Asked again when its quote or its tests change.")
+    verdict = WRONG[args.verdict]
+    if verdict == "app" and args.today:
+        raise PackError("--today goes with `docs-are-wrong`. With `app-is-wrong`, the docs say what is right")
+    answer(args.profile, args.promise, verdict, args.asked, args.said)
+    print(f"{args.promise}: {VERDICTS[verdict]}. Asked again when its quote or its tests change.")
     if args.today:
         return keep(args.profile, args.today)
-    if args.verdict == "docs":
+    if verdict == "docs":
         print("Nothing tests this from now on. If the person said what is right today, run this again with --today.")
     return 0
 
@@ -365,6 +369,15 @@ def cmd_write(args) -> int:
 def run(args) -> int:
     try:
         return args.do(args)
+    except PermissionError as exc:
+        file = Path(exc.filename).absolute() if isinstance(exc.filename, str | Path) else None
+        ours = [CACHE, *[args.profile.absolute()] * hasattr(args, "profile")]
+        if not (file and any(file.is_relative_to(folder) for folder in ours)):
+            raise
+        raise SetupError(
+            f"no permission for {exc.filename}. If an agent runs this in a sandbox, run the command alone, "
+            "outside the sandbox"
+        ) from exc
     except RuntimeError as exc:  # such as from git
         raise SetupError(str(exc)) from exc
 
@@ -411,10 +424,10 @@ def add(parser: argparse.ArgumentParser) -> None:
     told = command("answer", cmd_answer, "keep what a person said where the docs and the app disagree")
     told.add_argument("profile", type=Path, help="folder of the profile")
     told.add_argument("promise", help="the name of its file, without .yml")
-    told.add_argument("verdict", choices=VERDICTS, help="which one is wrong")
+    told.add_argument("verdict", choices=WRONG, help="which side is wrong")
     told.add_argument("--asked", required=True, help="the question with its choices, as the person saw it")
     told.add_argument("--said", required=True, help="the person's reply, word for word")
-    told.add_argument("--today", help="with `docs`: what is right today, as the chosen answer said it")
+    told.add_argument("--today", help="with `docs-are-wrong`: what is right today, as the chosen answer said it")
 
     aside = command("later", cmd_later, "put disagreements aside until the next run is over")
     aside.add_argument("profile", type=Path, help="folder of the profile")

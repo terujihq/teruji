@@ -21,7 +21,7 @@ from teruji.agents import Answer
 from teruji.check import DEMANDS_STATUS
 from teruji.cli import main
 from teruji.kit import CACHE, TOOLS, AppWontStart
-from teruji.kit.proxy import STEP, Proxy
+from teruji.kit.proxy import STEP, Proxy, falsify
 from teruji.pack import Pack, PackError
 from teruji.profile import cli, draft, guide
 from teruji.profile.detect import Found, spec
@@ -279,6 +279,88 @@ def test_an_api_file_that_is_out_of_date_is_replaced_by_one_that_judges_nothing(
     assert paths["/"]["get"] == paths["/{p1}/{p2}"]["post"] == {"responses": {"default": {"description": "any answer"}}}
 
 
+def split(source, tmp_path, **files):
+    """The API file in the pack, when the project's own has its parts in other files."""
+    for name, text in files.items():
+        path = source / "docs" / name.replace("__", "/").replace("_dot_", ".")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+    write_draft(tmp_path / "draft", right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    assert Pack(tmp_path / "out").problems() == []
+    return yaml.safe_load((tmp_path / "out/openapi.yaml").read_text())
+
+
+def test_an_api_file_in_several_files_becomes_one(source, tmp_path):
+    top = """
+openapi: 3.1.0
+paths: {"/a/{id}": {$ref: "paths/%7Bid%7D.json"}, /b: {$ref: "#/paths/~1a~1{id}"}}
+components: {schemas: {Id: {type: integer}}}
+"""
+    path = """{"get": {"responses": {
+      "200": {"$ref": "../parts.yml#/answers/200"}, "404": {"$ref": "../api.yaml#/components/schemas/Id"}}}}"""
+    parts = "answers: {200: {description: Fine, since: 2026-01-01, schema: {$ref: '#/thing'}}}\nthing: {type: string}"
+    data = split(source, tmp_path, api_dot_yaml=top, **{"paths__{id}_dot_json": path}, parts_dot_yml=parts)
+    answers = data["paths"]["/a/{id}"]["get"]["responses"]
+    assert answers["200"] == {"description": "Fine", "since": "2026-01-01", "schema": {"type": "string"}}
+    assert answers["404"] == {"$ref": "#/components/schemas/Id"}
+    assert data["paths"]["/b"] == {"$ref": "#/paths/~1a~1{id}"}
+    assert data["components"] == {"schemas": {"Id": {"type": "integer"}}}
+
+
+def test_a_part_of_an_api_file_can_hold_itself(source, tmp_path):
+    top = "openapi: 3.0.3\npaths: {/a: {get: {$ref: tag.yml}}}"
+    data = split(source, tmp_path, api_dot_yaml=top, tag_dot_yml="properties: {under: {items: {$ref: tag.yml}}}")
+    again = {"$ref": "#/components/schemas/teruji-1"}
+    tag = {"properties": {"under": {"items": again}}}
+    assert data["paths"]["/a"]["get"] == data["components"]["schemas"]["teruji-1"] == tag
+
+
+@pytest.mark.parametrize(
+    ("top", "said"),
+    [
+        ("[{$ref: tag.yml}]", "hold names with their values"),
+        ("{paths: {$ref: tag.yml}, components: [1]}", "hold names with their values"),
+        ("{paths: {$ref: tag.yml}, components: {schemas: [1]}}", "hold names with their values"),
+        ("{paths: {$ref: tag.yml}, components: {schemas: {teruji-1: {}}}}", "the name `teruji-1`"),
+    ],
+)
+def test_a_part_that_holds_itself_needs_a_place_for_its_name(source, tmp_path, top, said):
+    with pytest.raises(PackError, match=f"^docs/api.yaml: .*{said}"):
+        split(source, tmp_path, api_dot_yaml=top, tag_dot_yml="items: {$ref: tag.yml}")
+
+
+def test_an_api_file_in_one_file_stays_as_it_is(source, tmp_path):
+    text = "openapi: 3.0.3  # ours\npaths: {/a: {$ref: '#/x'}}\nx: {}"
+    split(source, tmp_path, api_dot_yaml=text)
+    assert (tmp_path / "out/openapi.yaml").read_text() == text
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["http://example.com/x.yml", "//example.com/x.yml", "../../outside.yml", "/etc/hosts", "link.yml", "missing.yml",
+     "notes.txt", ".env.json", "x.yml#/missing", "x.yml#/list/7"],
+)  # fmt: skip
+def test_an_api_file_takes_parts_only_from_files_of_the_repository(source, tmp_path, ref):
+    (tmp_path / "outside.yml").write_text("{secret: 1}")
+    (source / "docs/link.yml").symlink_to(tmp_path / "outside.yml")
+    for name in ("notes.txt", ".env.json", "x.yml"):
+        (source / "docs" / name).write_text('{"list": []}')
+    with pytest.raises(PackError, match=re.escape(f"docs/api.yaml: no part of an API file at `{ref}`")):
+        split(source, tmp_path, api_dot_yaml=json.dumps({"openapi": "3.0.3", "paths": {"/a": {"$ref": ref}}}))
+
+
+def test_a_broken_api_file_with_parts_elsewhere_is_named(source, tmp_path):
+    with pytest.raises(PackError, match="^docs/api.yaml: "):
+        split(source, tmp_path, api_dot_yaml="paths: {$ref: p.yml")
+
+
+def test_parts_that_hold_each_other_many_times_do_not_fill_the_memory(source, tmp_path):
+    parts = {f"p{n}_dot_yml": json.dumps([{"$ref": f"p{n + 1}.yml"}] * 10) for n in range(12)}
+    with pytest.raises(PackError, match="more than 5 MB"):
+        split(source, tmp_path, api_dot_yaml="openapi: 3.0.3\npaths: {$ref: p0.yml}", **parts, p12_dot_yml="[]")
+
+
 class Shop(BaseHTTPRequestHandler):
     def do_GET(self):
         self.answer(200, {"items": [], "name": "Shop"})
@@ -308,12 +390,12 @@ def shop():
     server.shutdown()
 
 
-def passes(tmp_path, shop, request, test, tamper=None):
-    """Whether the real runn passes this proof, with the API file that judges nothing."""
+def passes(tmp_path, shop, request, test, tamper=None, spec=draft.BLIND):
+    """Whether the real runn passes this proof. Without `spec`, with the API file that judges nothing."""
     runn = shutil.which("runn", path=os.pathsep.join([os.environ["PATH"], str(TOOLS), str(CACHE / "bin")]))
     if not runn:
         pytest.skip("runn is not installed")
-    (tmp_path / "openapi.yml").write_text(json.dumps(draft.BLIND))
+    (tmp_path / "openapi.yml").write_text(json.dumps(spec))
     request["headers"] = {STEP: "proof"}
     method = "post" if request["body"] else "get"
     with Proxy(lambda: HTTPConnection("127.0.0.1", shop.server_port, timeout=10), tamper=tamper) as proxy:
@@ -323,6 +405,16 @@ def passes(tmp_path, shop, request, test, tamper=None):
         return not subprocess.run(
             [runn, "run", "book.yml"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=60
         ).returncode
+
+
+def test_runn_judges_an_answer_by_an_api_file_that_was_in_several_files(source, tmp_path, shop):
+    answer = "description: x\ncontent: {application/json: {schema: {$ref: shop.yml}}}"
+    part = "type: object\nproperties: {name: {type: %s}, items: {type: array, items: {$ref: shop.yml}}}"
+    top = "openapi: 3.0.3\ninfo: {title: x, version: '1'}\npaths: {/a/b/c: {get: {responses: {200: {$ref: ok.yml}}}}}"
+    for kind in ("string", "integer"):
+        files = {"api_dot_yaml": top, "ok_dot_yml": answer, "shop_dot_yml": part % kind}
+        spec = split(source, tmp_path, **files)
+        assert passes(tmp_path, shop, {"body": None}, "current.res.status == 200", spec=spec) == (kind == "string")
 
 
 def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path, shop):
@@ -411,7 +503,7 @@ def test_an_app_that_leaves_other_data_on_each_start_gets_the_way_out(source, tm
     assert "left different data: cache, stamps." in must and "two resets" not in must
     # Tables that only the health address writes must stay watched, so that way out comes first
     health = Pack(tmp_path / "out").app["health"]
-    assert must.index(f"If GET {health} writes to the database") < must.index("`ignore_tables: [settings]`")
+    assert must.index(f"If GET {health} writes to the database") < must.index("`ignore_tables: [settings, users.")
 
 
 @pytest.mark.parametrize(
@@ -792,7 +884,8 @@ def test_a_look_names_what_the_project_lacks_in_the_words_of_the_guide(repo, tmp
 def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys):
     assert run(monkeypatch, "guide", "tests") == 0
     guide = " ".join(capsys.readouterr().out.split())
-    assert "is used in place of the project's own" in guide and "`ignore_tables: [login_attempts]`" in guide
+    assert "is used in place of the project's own" in guide
+    assert "`ignore_tables: [login_attempts, users.last_login_at]`" in guide
     assert "what the app writes on purpose even for a request that it refuses" in guide
     assert "let an earlier step make that request" in guide and "once the app is up, and that writes nothing" in guide
     assert '`migrate: ""`' in guide and "format: 1" in guide and "kind: api-backend" in guide
@@ -891,11 +984,20 @@ def test_the_skill_asks_for_a_pull_request_from_the_runs_of_the_profile(tmp_path
     assert main() == 2 and f"there are no runs in {tmp_path / 'runs'}." in capsys.readouterr().err
 
 
+def test_the_guide_says_what_no_test_can_prove(monkeypatch, capsys):
+    assert run(monkeypatch, "guide", "tests") == 0
+    guide = " ".join(capsys.readouterr().out.split())
+    assert "the exact value, when the docs give one" in guide and "`> 0` is refused" in guide
+    assert falsify(7) > 0 and falsify(7, low=True) > 0 and not falsify(7, low=True) > 5
+    assert run(monkeypatch, "guide", "promises") == 0
+    assert "A promise that demands a 500 can't be tested" in capsys.readouterr().out
+
+
 def test_an_answer_says_what_is_right_today_only_for_old_docs(tmp_path, monkeypatch, capsys):
     write_draft(tmp_path, right=RULE)
-    args = ["answer", tmp_path, "right", "docs", "--asked", "A or B?", "--said", "B"]
+    args = ["answer", tmp_path, "right", "docs-are-wrong", "--asked", "A or B?", "--said", "B"]
     assert run(monkeypatch, *args) == 0 and "Nothing tests this" in capsys.readouterr().out
     assert run(monkeypatch, *args, "--today", "Be left.") == 0
     assert "Be left." in capsys.readouterr().out and "Be left." in (tmp_path / "promises.md").read_text()
-    args[3] = "app"
+    args[3] = "app-is-wrong"
     assert run(monkeypatch, *args, "--today", "Be left.") == 2

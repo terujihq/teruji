@@ -459,6 +459,27 @@ def test_an_answer_keeps_the_question(folder):
     assert (kept["verdict"], kept["said"]) == ("app", "A") and "B. The app." in kept["asked"]
 
 
+@pytest.mark.parametrize(
+    ("typed", "kept", "told"),
+    [("app-is-wrong", "app", "the app is wrong"), ("docs-are-wrong", "docs", "the docs are out of date")],
+)
+def test_the_word_of_an_answer_says_which_side_is_wrong(folder, monkeypatch, capsys, typed, kept, told):
+    command = ["teruji", "profile", "answer", str(folder), "reason", typed, "--asked", "A or B?", "--said", "A"]
+    monkeypatch.setattr("sys.argv", command)
+    assert main() == 0 and f"reason: {told}." in capsys.readouterr().out
+    assert json.loads((folder / "answers.json").read_text())["reason"]["verdict"] == kept
+
+
+@pytest.mark.parametrize("typed", ["app", "docs"])
+def test_the_name_of_a_side_alone_is_no_answer(folder, monkeypatch, capsys, typed):
+    command = ["teruji", "profile", "answer", str(folder), "reason", typed, "--asked", "A or B?", "--said", "A"]
+    monkeypatch.setattr("sys.argv", command)
+    with pytest.raises(SystemExit):
+        main()
+    said = capsys.readouterr().err
+    assert "app-is-wrong" in said and "docs-are-wrong" in said and not (folder / "answers.json").exists()
+
+
 def test_a_profile_belongs_to_one_project(repo, commit, folder, app, tmp_path):
     check_profile(folder, repo)
     other = Repo(shutil.copytree(repo.path, tmp_path / "other.git"))
@@ -757,6 +778,28 @@ def test_a_check_shows_colours_as_nothing_and_an_emoji_as_it_is(repo, commit, fo
     assert "- Never pay twice \u26a0\ufe0f here." in checked(folder, repo, monkeypatch, capsys)[1]
 
 
+def test_a_closed_folder_is_no_fault_in_teruji(repo, commit, folder, app, monkeypatch, capsys):
+    folder.chmod(0o500)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
+    code, said = main(), capsys.readouterr().err
+    folder.chmod(0o700)
+    assert code == 2 and said == (
+        f"teruji: no permission for {folder / '.state'}. If an agent runs this in a sandbox, run the command alone, "
+        "outside the sandbox\n"
+    )
+
+
+@pytest.mark.parametrize("named", [(), ("/elsewhere/file",), (7,)])
+def test_another_missing_permission_is_still_a_fault_in_teruji(folder, monkeypatch, capsys, named):
+    def refused(*_):
+        raise PermissionError(1, "Operation not permitted", *named)
+
+    monkeypatch.setattr("teruji.profile.cli.later", refused)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "later", str(folder), "price"])
+    code, said = main(), capsys.readouterr().err
+    assert code == 2 and "a fault in Teruji itself: PermissionError" in said and "sandbox" not in said
+
+
 def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, commit, folder, app, monkeypatch):
     printed, examine = io.BytesIO(), check.examine
     line = (
@@ -849,6 +892,9 @@ def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, com
         ({"port": "8000"}, "app.yaml: `port` must be a number, not '8000'"),
         ({"source": "app"}, "app.yaml: `source` must be a list of folders, not 'app'"),
         ({"ignore_tables": "users"}, "app.yaml: `ignore_tables` must be a list of tables, not 'users'"),
+        ({"ignore_tables": ["logins", 5]}, "app.yaml: ignore_tables: 5 must be a table or one column of it, such as"),
+        ({"ignore_tables": ["public.users.seen"]}, "app.yaml: ignore_tables: 'public.users.seen' must be a table or"),
+        ({"ignore_tables": ["users."]}, "app.yaml: ignore_tables: 'users.' must be a table or one column of it"),
         ({"ignore_table": ["users"]}, "app.yaml: unknown key `ignore_table`"),
         ({"kind": None, "ignore_table": []}, "app.yaml: unknown key `ignore_table`"),
     ],
@@ -863,7 +909,7 @@ def test_what_the_profile_says_about_the_project_must_hold(repo, commit, folder,
 def test_the_check_knows_every_key_that_the_guide_shows(repo, commit, folder, app):
     shown = yaml.safe_load(guide.TESTS.partition("```yaml\n")[2].partition("```")[0])
     assert {"port", "seed", "prelude"} < shown.keys()
-    say_in_app(folder, **{**shown, "docs": ["docs.md"], "openapi": "openapi.yml", "ignore_tables": ["logins"]})
+    say_in_app(folder, **{**shown, "docs": ["docs.md"], "openapi": "openapi.yml", "ignore_tables": ["a", "a.b"]})
     assert "app.yaml" not in check_profile(folder, repo).must
 
 
@@ -971,7 +1017,7 @@ def test_the_check_names_the_way_out_when_a_refused_request_changes_data(
 ):
     app["writes"] = {"reason": WROTE}
     code, text = checked(folder, repo, monkeypatch, capsys)
-    assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`ignore_tables`" in text
+    assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`users.last_login_at`" in text
     assert "\nusers:\n- POST /api/login was rejected with 401 (reason--" in text and "ASK A PERSON" not in text
     assert "- 1 promise where the app refused a request and still changed data" in text
     assert "1 promise straight from the docs" in text
@@ -1089,7 +1135,7 @@ def test_a_file_in_the_profile_that_nothing_reads_is_named(repo, commit, folder,
     [
         "promise . words",
         "later . price",
-        "answer . price app --asked q --said a",
+        "answer . price app-is-wrong --asked q --said a",
         "accept .",
         "check . --repo .",
         "check missing --repo .",
@@ -1145,7 +1191,7 @@ def test_no_command_goes_through_a_link_to_a_profile(command, repo, commit, fold
     link.symlink_to(folder)
     given = {
         "check": ["--repo", str(repo.path)],
-        "answer": ["price", "app", "--asked", "Which is right? A or B", "--said", "A"],
+        "answer": ["price", "app-is-wrong", "--asked", "Which is right? A or B", "--said", "A"],
         "later": ["price"],
         "accept": [],
         "promise": ["Refunds need no reason."],

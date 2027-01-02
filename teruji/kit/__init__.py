@@ -16,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 import yaml
+from psycopg.sql import Identifier, Literal
 
 from teruji.kit.compare import differences
 from teruji.kit.proxy import STEP, Proxy
@@ -380,6 +381,8 @@ class Kit:
                     result = self._once(scenario, build, tamper)
                     if result.late:
                         self.hangs.add(this)
+        if result.passed and tamper and tamper[1] == "body":
+            return self.run(scenario, build, (tamper[0], "low"))  # `x > 5` does not notice a larger number
         return result
 
     def _unsure(self, result: Result, this: tuple) -> bool:
@@ -412,6 +415,15 @@ class Kit:
     def snapshot(self, build: Build) -> dict[str, str]:
         """Table hashes of a fresh database after the app has started on it."""
         with self.fresh(build) as (database, _), psycopg.connect(self.dsn(database)) as db:
+            columns = self._columns(db)
+            for name in self.app.get("ignore_tables") or []:
+                table, _, column = name.partition(".")
+                # A table that isn't there is fine: some apps create one at the first request
+                if name != table and column not in columns.get(table, [column]):
+                    found = ", ".join(columns[table])
+                    raise PackError(
+                        f"app.yaml: ignore_tables: {name}: the table has no column `{column}`, only {found}"
+                    )
             return dict(db.execute(self._hash_query(db)).fetchall())
 
     @contextmanager
@@ -515,12 +527,27 @@ class Kit:
         return [{"validator": "crash", "message": m} for m in found]
 
     def _hash_query(self, db: psycopg.Connection) -> str:
+        """A query for a hash of each table. `ignore_tables` names what is left out: `table` or `table.column`."""
         skip = set(self.app.get("ignore_tables") or [])
-        names = [t for (t,) in db.execute("select tablename from pg_tables where schemaname = 'public' order by 1")]
-        return " union all ".join(
-            f"select '{t}', md5(coalesce(string_agg(x::text, chr(10) order by x::text), '')) from \"{t}\" x"
-            for t in names if t not in skip
-        ) or "select '', '' where false"  # fmt: skip
+        parts = []
+        for table, columns in self._columns(db).items():
+            if table in skip:
+                continue
+            kept = [c for c in columns if f"{table}.{c}" not in skip]
+            rows = Identifier(table).as_string(db)
+            if kept != columns:
+                rows = f"(select {', '.join(Identifier(c).as_string(db) for c in kept)} from {rows})"
+            # With `x::text`, a column named x would be read in place of the row
+            row, name = "(x.*)::text", Literal(table).as_string(db)
+            parts.append(f"select {name}, md5(coalesce(string_agg({row}, chr(10) order by {row}), '')) from {rows} x")
+        return " union all ".join(parts) or "select '', '' where false"
+
+    def _columns(self, db: psycopg.Connection) -> dict[str, list[str]]:
+        return dict(db.execute(
+            "select tablename, array(select attname::text from pg_attribute where attnum > 0 and not attisdropped "
+            "and attrelid = format('%I.%I', schemaname, tablename)::regclass order by attnum) "
+            "from pg_tables where schemaname = 'public' order by 1"
+        ).fetchall())  # fmt: skip
 
     def _tables(self, db: psycopg.Connection) -> dict[str, list]:
         names = [t for (t,) in db.execute("select tablename from pg_tables where schemaname = 'public' order by 1")]

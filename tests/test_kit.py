@@ -13,13 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+import psycopg
 import pytest
 import yaml
 
 from teruji.check import falsifiable
 from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove, sweep
 from teruji.loop import Loop
-from teruji.pack import Pack
+from teruji.pack import Pack, PackError
 from teruji.store import Store, database
 
 pytestmark = pytest.mark.docker
@@ -144,6 +145,35 @@ def test_each_validator_catches_its_failure(kit, build, name, validator, message
     result = play(kit, build, name)
     assert any(f["validator"] == validator and message in f["message"] for f in result.failures), result.failures
     assert (Path(result.evidence) / "app.log").exists()
+
+
+def test_one_column_can_be_ignored_and_the_rest_of_its_row_is_watched(kit, build, monkeypatch):
+    def changed(statement, *ignored):
+        monkeypatch.setitem(kit.app, "ignore_tables", list(ignored))
+        with psycopg.connect(kit.dsn(database), autocommit=True) as db:
+            before = dict(db.execute(kit._hash_query(db)).fetchall())
+            db.execute(statement)
+            after = dict(db.execute(kit._hash_query(db)).fetchall())
+        return [table for table in before if before[table] != after[table]]
+
+    with kit.fresh(build) as (database, _):
+        with psycopg.connect(kit.dsn(database), autocommit=True) as db:
+            db.execute('create table people (x int, name text, seen int, "a""b" int)')
+            db.execute("insert into people values (1, 'alice', 0)")
+        assert changed("update people set seen = seen + 1") == ["people"]  # though a column has the name x
+        assert changed("update people set seen = seen + 1", "people.seen") == []
+        assert changed("update people set name = name || '!'", "people.seen") == ["people"]
+        assert changed("insert into people values (1, 'alice', 0)", "people.seen") == ["people"]
+        assert changed("update people set name = name || '!'", "people") == []
+
+
+def test_a_misspelled_column_under_ignore_tables_stops_the_check(kit, build, monkeypatch):
+    # An app can create a table at the first request
+    monkeypatch.setitem(kit.app, "ignore_tables", ["notes.text", "sessions", "logins.at"])
+    assert list(kit.snapshot(build)) == ["notes"]
+    monkeypatch.setitem(kit.app, "ignore_tables", ["notes.txt"])
+    with pytest.raises(PackError, match="ignore_tables: notes.txt: the table has no column `txt`, only id, text"):
+        kit.snapshot(build)
 
 
 def test_an_answer_that_is_late_every_time_counts(kit, build, monkeypatch):

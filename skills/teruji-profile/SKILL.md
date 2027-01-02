@@ -29,7 +29,7 @@ The commands below belong to `teruji profile`. If it is missing, run `uv tool in
 
    B says something that a request can show. If nothing can show it, B is "Leave it open. Teruji does not test this."
 
-   Keep each reply with `answer <profile> <promise> app|docs --asked "<that question>" --said "<their reply>"`. For B, add `--today "<what is right today>"` and write the promise that it prints. If B leaves it open, leave out `--today`. Done when `check` says READY.
+   Keep each reply with `answer <profile> <promise> app-is-wrong|docs-are-wrong --asked "<that question>" --said "<their reply>"`. A is `app-is-wrong`, B is `docs-are-wrong`. For B, add `--today "<what is right today>"` and write the promise that it prints. If B leaves it open, leave out `--today`. Done when `check` says READY.
 7. **Hand over.** Give the person the command that `check` prints, and what it says under READY in plain words: what Teruji sees, what the profile covers and what not yet, which promises the app breaks, with the example of each that nobody was asked about, how many come straight from the docs, that nobody has read those yet and where they are. If the API file is out of date, say so in one line, with one example. If some are for after the run, say that nothing has to be decided about them now. Name the pages that were too thin in one line. A new session should fix the bugs, because this one knows the hidden tests. What the person wants to add, although no page says it, you keep with `promise <profile> "<their words>"`.
 
 A reply that settles nothing is not an answer: ask once more, with a simpler example. A wish for another design is neither an answer nor a promise. If nobody is there to answer, stop at step 1 or 6 and list what is open.

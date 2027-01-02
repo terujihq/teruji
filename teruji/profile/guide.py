@@ -39,6 +39,8 @@ the promise covers.
 - A quote with a condition, such as "if", "only" or "unless", needs both sides: a test for each way to meet the \
 condition, and one that does not meet it.
 - Whatever must be unique, or can happen only once, also gets a test with several requests at the same moment.
+- A promise that demands a 500 can't be tested, because every 500 counts as a bug. Leave it out, and say so to the \
+person.
 - A name is used once in a file."""
 
 TESTS = (
@@ -70,9 +72,13 @@ the seed has no users, let the prelude steps register them. An app that migrates
 A refused request must change nothing in the database, and two fresh starts must leave the same data. Before the \
 first check, see in the code what the app writes on purpose even for a request that it refuses, such as a count of \
 failed logins or a cache of sessions, and what differs on each start, such as an admin with a random password. Name \
-those tables and no others, because they are then not watched: `ignore_tables: [login_attempts]`. If the app creates \
+that and nothing else, because it is then not watched: `ignore_tables: [login_attempts, users.last_login_at]`. Name \
+one column if only its value changes, and the whole table if it gets or loses rows. If the app creates \
 something at a user's first request, such as a personal folder, let an earlier step make that request, so that the \
 refused one changes nothing.
+
+The API file under `openapi` can take parts from other .json and .yml files of the repository. What the project writes \
+beside such a `$ref` is left out, so no answer is checked against it.
 
 repo.md: what the app does and what the seed creates, in under 100 words.
 
@@ -151,6 +157,8 @@ project's own file is out of date, the check says so once and goes on without it
 4. Runs each test that passes again, with a false answer to its proof step: first another status, then, for a status \
 below 300, another value everywhere in the body and in the headers except `Content-Type`. The test must fail now, so \
 let the proof compare a value:
+   - the exact value, when the docs give one. A bound such as `> 5` is fine when the docs give a bound. `> 0` is \
+refused, because it proves almost nothing
    - the text of a header, not only that it is there: `current.res.headers.Location[0] == "/api/orders/7"`
    - the length of a list or an object that must be empty: `len(current.res.body.items) == 0`
    - something that is there, beside what must be absent: \

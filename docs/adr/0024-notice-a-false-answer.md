@@ -10,7 +10,7 @@ A test that fails cannot be asked that, and the test of a bug fails until the bu
 
 ## Decision
 
-The proof gets a sixth check, after the hidden tests. The test of the bug and the hidden tests of its rule run again on the new code. This time the app's answer to their proof steps is false, once in its status. If the answer is a success with a body, it is also false once in its body and headers. Each of these runs must fail.
+The proof gets a sixth check, after the hidden tests. The test of the bug and the hidden tests of its rule run again on the new code. This time the app's answer to their proof steps is false, once in its status. If the answer is a success with a body, it is also false in its body and headers. A test that still passes then gets a second such answer, where every number is 1 and every date the same. The test must notice the false status and one of the false bodies.
 
 If a test still passes, the bug is set aside, and the report names the test. The fixer gets no second try, because the test is at fault and not the fix. A test that has noticed the false answers is not asked again in the same run.
 

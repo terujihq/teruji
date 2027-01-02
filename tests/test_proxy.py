@@ -1,7 +1,10 @@
+import gzip
 import json
 import subprocess
 import sys
 import threading
+import tracemalloc
+import zlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -9,6 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from teruji.kit import Local
+from teruji.kit import proxy as kit_proxy
 from teruji.kit.proxy import RACE, STEP, Proxy, falsify
 from teruji.kit.race import race
 from teruji.kit.steps import STEPS
@@ -31,6 +35,8 @@ class App(BaseHTTPRequestHandler):
                 json.dumps({"got": body.decode(), "auth": self.headers.get("Authorization")}).encode(),
             ),
             "/text": (200, b"\xff not json"),
+            "/zipped": (200, gzip.compress(b'{"name": "alice"}')),
+            "/not-zipped": (200, b'{"name": "alice"}'),
             "/empty": (204, b""),
             "/leak": (422, b'{"errors": {}}'),
             "/clean": (404, b""),
@@ -40,6 +46,8 @@ class App(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("ETag", '"abc"')
+        if self.path.endswith("zipped"):
+            self.send_header("Content-Encoding", "gzip")
         if status != 204:
             self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -111,7 +119,7 @@ def test_falsifies_only_the_named_step(app):
         assert post(proxy, "/clean", **{STEP: "proof"})[0] == 200
     with Proxy(app, tamper=("proof", "body")) as proxy:
         assert json.loads(post(proxy, "/echo", "x", **{STEP: "proof"})[1]) == {
-            "got": "x falsified",
+            "got": "falsified",
             "auth": "falsified",
         }
 
@@ -125,8 +133,8 @@ def test_a_falsified_body_comes_with_falsified_headers_and_can_still_be_read(app
         conn = HTTPConnection(urlsplit(proxy.url).netloc, timeout=5)
         conn.request("POST", "/echo", "x", {STEP: "proof"})
         answer = conn.getresponse()
-        assert (answer.getheader("ETag"), answer.getheader("Content-Type")) == ('"abc" falsified', "application/json")
-        assert json.loads(answer.read())["got"] == "x falsified"
+        assert (answer.getheader("ETag"), answer.getheader("Content-Type")) == ("falsified", "application/json")
+        assert json.loads(answer.read())["got"] == "falsified"
         conn.request("POST", "/echo", "x", {STEP: "setup"})
         assert conn.getresponse().getheader("ETag") == '"abc"'
 
@@ -137,9 +145,54 @@ def test_the_app_is_called_as_on_a_persons_own_computer(port, listens, name):
         assert post(proxy, "/host") == (200, name)
 
 
+def test_a_zipped_answer_is_recorded_as_text_and_the_false_one_can_be_unzipped(app):
+    for tamper, name in ((None, "alice"), (("s", "body"), "falsified")):
+        with Proxy(app, tamper=tamper) as proxy:
+            _, body = post(proxy, "/zipped", **{STEP: "s"})
+        assert json.loads(gzip.decompress(body)) == {"name": name}
+        assert proxy.records[0]["body"] == {"name": "alice"}
+
+
+def test_an_answer_that_cannot_be_unzipped_stays_true_so_that_no_test_seems_to_notice(app, monkeypatch):
+    with Proxy(app, tamper=("s", "body")) as proxy:
+        assert json.loads(post(proxy, "/not-zipped", **{STEP: "s"})[1]) == {"name": "alice"}
+        monkeypatch.setattr(kit_proxy, "UNZIPPED", 16)
+        assert json.loads(gzip.decompress(post(proxy, "/zipped", **{STEP: "s"})[1])) == {"name": "alice"}
+    assert isinstance(proxy.records[1]["body"], str)
+
+
+def test_a_small_answer_that_holds_200_megabytes_does_not_fill_the_memory():
+    zipping = zlib.compressobj(wbits=31)
+    small = b"".join([*(zipping.compress(bytes(10**6)) for _ in range(200)), zipping.flush()])
+    tracemalloc.start()
+    assert len(small) < 10**6 and kit_proxy.unzipped(small) is None
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 3 * kit_proxy.UNZIPPED
+
+
+@pytest.mark.parametrize(
+    ("true", "larger", "low"),
+    [
+        (16, 1016, 1),
+        (1, 1001, 2),
+        (0, 1000, 1),
+        ("12.50", "1012.50", "1.50"),
+        ("2028-02-29T10:30:00+05:30", "2428-02-29T10:30:00+05:30", "1234-05-06T00:00:00+00:00"),
+        ("0001-01-01", "0401-01-01", "1234-05-06"),
+        ("9999-12-31", "9599-12-31", "1234-05-06"),
+        ("Sat, 02 Jan 2027 10:30:00 GMT", "Sat, 02 Jan 2427 10:30:00 GMT", "Sat, 01 Jan 2000 00:00:00 GMT"),
+        ("12345678-1234-12-12", "falsified", "falsified"),
+        ("<form>", "falsified", "falsified"),
+    ],
+)
+def test_a_false_number_or_date_is_still_one(true, larger, low):
+    assert (falsify(true), falsify(true, low=True)) == (larger, low)
+
+
 def test_falsify_changes_every_value():
     assert falsify({"a": [1, 2], "b": [], "c": False, "d": None, "e": {}}) == {
-        "a": [3],
+        "a": [1002],
         "b": ["falsified"],
         "c": True,
         "d": "falsified",

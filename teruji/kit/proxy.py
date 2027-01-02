@@ -1,7 +1,10 @@
 """Sits between runn and the app: records traffic, watches the database, can falsify one step's response."""
 
+import gzip
 import json
+import re
 import threading
+import zlib
 from collections.abc import Callable
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +14,10 @@ RACE = "X-Teruji-Race"
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "host", STEP.lower(), RACE.lower()}
 # These say how to read the body. With a false one, every test that reads the body would seem to notice
 READ = {"content-type", "content-encoding"}
+UNZIPPED = 20_000_000  # most bytes of an answer. 20 KB of gzip can hold that much
+# As in JSON, and as in a header
+DATE = re.compile(r"(\w{3}, \d\d \w{3} |)(\d{4})(-\d\d-\d\d(?!\d).*| \d\d:\d\d:\d\d GMT)", re.S)
+NUMBER = re.compile(r"(-?\d{1,15})(\.\d+)?")
 
 
 def decode(raw: bytes):
@@ -20,21 +27,47 @@ def decode(raw: bytes):
         return raw.decode("utf-8", "replace")
 
 
-def falsify(value):
+def unzipped(raw: bytes) -> bytes | None:
+    """What a gzip answer holds. None if it cannot be unpacked or holds too much."""
+    unpacking = zlib.decompressobj(wbits=31)
+    try:
+        held = unpacking.decompress(raw, UNZIPPED)
+    except zlib.error:
+        return None
+    return held if unpacking.eof and not unpacking.unused_data else None
+
+
+def falsify(value, low: bool = False):
     """Change every value while keeping its type. An empty list or object gets a value, so that a test which
-    expects nothing in it can notice."""
+    expects nothing in it can notice. With `low`, every number is 1 and every date the same one.
+
+    A date stays a date and a number in a text stays a number, or a test that only reads them would seem to notice."""
     match value:
         case bool():
             return not value
         case int() | float():
-            return value + 1
+            return 1 + (value == 1) if low else value + 1000  # not 0, or `id > 0` would seem to notice
         case str():
-            return value + " falsified"
+            if date := DATE.fullmatch(value):  # the calendar is the same every 400 years
+                day, year, rest = date.groups()
+                if low:
+                    return "Sat, 01 Jan 2000 00:00:00 GMT" if day else "1234-05-06" + re.sub(r"\d", "0", rest[6:])
+                return f"{day}{int(year) + (-400 if int(year) > 9599 else 400):04}{rest}"
+            if number := NUMBER.fullmatch(value):
+                return f"{falsify(int(number[1]), low)}{number[2] or ''}"
+            return "falsified"
         case list():
-            return [falsify(v) for v in value[1:]] if value else ["falsified"]
+            return [falsify(v, low) for v in value[1:]] if value else ["falsified"]
         case dict():
-            return {k: falsify(v) for k, v in value.items()} or {"falsified": "falsified"}
+            return {k: falsify(v, low) for k, v in value.items()} or {"falsified": "falsified"}
     return "falsified"
+
+
+def false_body(raw: bytes, low: bool) -> bytes:
+    try:
+        return json.dumps(falsify(json.loads(raw) if raw else None, low)).encode()
+    except ValueError:
+        return b"falsified"
 
 
 class Proxy:
@@ -98,6 +131,9 @@ class Proxy:
             )
         finally:
             conn.close()
+        # runn asks every app for gzip
+        zipped = any(name.lower() == "content-encoding" and value.lower() == "gzip" for name, value in replied)
+        held = unzipped(body) if zipped else body
         after = watch() if watch and 400 <= status < 500 else before
         record = {
             "step": step,
@@ -107,7 +143,7 @@ class Proxy:
             "token": (request.headers.get("Authorization") or "")[-12:] or None,
             "sent": decode(sent),
             "status": status,
-            "body": decode(body),
+            "body": decode(body if held is None else held),
             "changed": sorted(t for t in before | after if before.get(t) != after.get(t)),
         }
         if error:
@@ -118,8 +154,10 @@ class Proxy:
             if self.tamper[1] == "status":
                 status = 200 if status >= 400 else 404
             else:
-                body = json.dumps(falsify(decode(body))).encode()
-                replied = [(name, value if name.lower() in READ else falsify(value)) for name, value in replied]
+                low = self.tamper[1] == "low"
+                if held is not None:  # or else the true body goes out, and a test that reads only the body is refused
+                    body = gzip.compress(false_body(held, low)) if zipped else false_body(held, low)
+                replied = [(name, value if name.lower() in READ else falsify(value, low)) for name, value in replied]
         try:
             request.send_response_only(status)
             for name, value in replied:
