@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from teruji.agent import keyproxy
-from teruji.kit import SetupError, contained, docker, owner
+from teruji.kit import SetupError, contained, docker, owner, remove
 from teruji.loop import STOP
 
 KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
@@ -138,11 +138,7 @@ class Agents:
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
 
     def close(self) -> None:
-        label = f"label=teruji={self.name}"
-        if ids := docker("ps", "-aq", "--filter", label).stdout.split():
-            docker("rm", "-f", "-v", *ids)
-        if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
-            docker("network", "rm", *ids)
+        remove(self.name)
 
     def __enter__(self):
         return self

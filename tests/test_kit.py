@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import pytest
 import yaml
 
 from teruji.check import falsifiable
-from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove
+from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove, sweep
 from teruji.loop import Loop
 from teruji.pack import Pack
 from teruji.store import Store, database
@@ -391,3 +392,22 @@ def test_a_database_that_dies_during_a_run_is_not_reported_as_a_bug(repo, pack, 
         killer.join()
     assert store.rows("select * from bugs") == []
     assert store.rows("select * from results where not passed") == []
+
+
+def test_several_terujis_can_sweep_at_the_same_moment():
+    killed = subprocess.Popen(["true"])
+    killed.wait()
+    names = [f"teruji-left-{n}" for n in range(4)]
+    try:
+        for name in names:
+            labels = ["--label", f"teruji={name}", "--label", f"teruji.owner={platform.node()}/{killed.pid}"]
+            docker("network", "create", "--internal", *labels, name)
+            docker("run", "-d", "--name", name, *labels, "--network", name, PYTHON, "sleep", "600")
+        with ThreadPoolExecutor(6) as pool:
+            for done in [pool.submit(sweep) for _ in range(6)]:
+                done.result()
+        assert not docker("network", "ls", "-q", "--filter", "name=teruji-left-").stdout
+        assert not docker("ps", "-aq", "--filter", "name=teruji-left-").stdout
+    finally:
+        for name in names:
+            remove(name)
