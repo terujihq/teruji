@@ -31,6 +31,7 @@ FIRST_BUILD_SECONDS = 1800  # it loads all that the app needs from the internet
 START_SECONDS = 60
 SCENARIO_SECONDS = 60
 ANSWER_SECONDS = 30  # for one request
+GONE_SECONDS = 30
 CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
 
 
@@ -107,10 +108,14 @@ def docker(
 def remove(name: str) -> None:
     """Every container, network and image that carries this name as its label."""
     label = f"label=teruji={name}"
-    if ids := docker("ps", "-aq", "--filter", label).stdout.split():
-        docker("rm", "-f", "-v", *ids)
-    if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
-        docker("network", "rm", *ids)
+    for listed, command in ((("ps", "-aq"), ("rm", "-f", "-v")), (("network", "ls", "-q"), ("network", "rm"))):
+        until = time.monotonic() + GONE_SECONDS
+        # Another Teruji can sweep the same ones at this moment, so only what stays is an error
+        while ids := docker(*listed, "--filter", label).stdout.split():
+            done = docker(*command, *ids, check=time.monotonic() > until)
+            if not done.returncode:
+                break
+            time.sleep(0.2)
     if ids := docker("images", "-q", "--filter", label).stdout.split():
         docker("rmi", "-f", *set(ids), check=False)
 
