@@ -21,7 +21,7 @@ from teruji.agents import Answer
 from teruji.check import DEMANDS_STATUS
 from teruji.cli import main
 from teruji.kit import CACHE, TOOLS, AppWontStart
-from teruji.kit.proxy import STEP, Proxy
+from teruji.kit.proxy import STEP, Proxy, falsify
 from teruji.pack import Pack, PackError
 from teruji.profile import cli, draft, guide
 from teruji.profile.detect import Found, spec
@@ -889,6 +889,15 @@ def test_the_skill_asks_for_a_pull_request_from_the_runs_of_the_profile(tmp_path
     command = re.search(r"`teruji (.*pull-request <run>)`", guide.steps())[1]
     monkeypatch.setattr(sys, "argv", ["teruji", *command.replace("<profile>", str(tmp_path)).split()])
     assert main() == 2 and f"there are no runs in {tmp_path / 'runs'}." in capsys.readouterr().err
+
+
+def test_the_guide_says_what_no_test_can_prove(monkeypatch, capsys):
+    assert run(monkeypatch, "guide", "tests") == 0
+    guide = " ".join(capsys.readouterr().out.split())
+    assert "the exact value, when the docs give one" in guide and "`> 0` is refused" in guide
+    assert falsify(7) > 0 and falsify(7, low=True) > 0 and not falsify(7, low=True) > 5
+    assert run(monkeypatch, "guide", "promises") == 0
+    assert "A promise that demands a 500 can't be tested" in capsys.readouterr().out
 
 
 def test_an_answer_says_what_is_right_today_only_for_old_docs(tmp_path, monkeypatch, capsys):

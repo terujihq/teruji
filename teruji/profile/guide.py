@@ -39,6 +39,8 @@ the promise covers.
 - A quote with a condition, such as "if", "only" or "unless", needs both sides: a test for each way to meet the \
 condition, and one that does not meet it.
 - Whatever must be unique, or can happen only once, also gets a test with several requests at the same moment.
+- A promise that demands a 500 can't be tested, because every 500 counts as a bug. Leave it out, and say so to the \
+person.
 - A name is used once in a file."""
 
 TESTS = (
@@ -151,6 +153,8 @@ project's own file is out of date, the check says so once and goes on without it
 4. Runs each test that passes again, with a false answer to its proof step: first another status, then, for a status \
 below 300, another value everywhere in the body and in the headers except `Content-Type`. The test must fail now, so \
 let the proof compare a value:
+   - the exact value, when the docs give one. A bound such as `> 5` is fine when the docs give a bound. `> 0` is \
+refused, because it proves almost nothing
    - the text of a header, not only that it is there: `current.res.headers.Location[0] == "/api/orders/7"`
    - the length of a list or an object that must be empty: `len(current.res.body.items) == 0`
    - something that is there, beside what must be absent: \
