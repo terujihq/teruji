@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from teruji.fix import marked
 from teruji.kit import CRASH_PATTERNS
 from teruji.pack import LARGEST, load_yaml
 from teruji.supported import state, supported
@@ -142,6 +143,11 @@ def spelled(name: str) -> str:
     return SPELLED.get(name, name.capitalize() if name in NAMES else name)
 
 
+def readable(text: str) -> str:
+    """A text from the project on one line, with a mark for each character that a reader can't see."""
+    return marked(text.encode(errors="backslashreplace")).replace("\n", "<U+000A>")
+
+
 def refused(layer: str, name: str, words: str) -> str:
     if state(layer, name) == "planned":
         return f"{words} is not supported yet. It is planned for a later version."
@@ -230,7 +236,7 @@ class Found:
             ),
             ("Dockerfile", self.dockerfile),
         ]
-        return "\n".join(f"{name + ':':<16}{value or 'not found'}" for name, value in rows)
+        return "\n".join(f"{name + ':':<16}{readable(value or 'not found')}" for name, value in rows)
 
     def problems(self, kind: str | None) -> list[str]:
         """Why this project cannot be tested today. Each is known before any money is spent."""
@@ -251,8 +257,8 @@ class Found:
             found.append(f"{named} Today Teruji supports {databases}.")
         elif self.extension:
             found.append(
-                f"The database image in {self.why['extension']} has {spelled(self.extension)}, an extension that "
-                "Teruji's PostgreSQL does not have."
+                f"The database image in {readable(self.why['extension'])} has {spelled(self.extension)}, an "
+                "extension that Teruji's PostgreSQL does not have."
             )
         found += [
             f"{refused('service', s, spelled(s))} If the app starts and works without it, add --without {s}."

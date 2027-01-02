@@ -14,6 +14,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 from teruji.check import WORKERS, digest
+from teruji.fix import in_line, set_in
 from teruji.kit import Kit
 from teruji.pack import FORMAT, LARGEST, PERSON, PROMISES, Pack, PackError, read_yaml, readable, require_little, squash
 from teruji.profile.detect import WORDS, Found, detect, in_words
@@ -486,7 +487,7 @@ def check_profile(
         result.suggested.append(f"{name}: {read_yaml(path)['desc']}. {note}")
 
     result.must = "\n\n".join([
-        *listed("These files are not valid.", [*unclear, *wrong]),
+        *listed("These files are not valid.", [*map(in_line, unclear), *wrong]),
         *listed(CANNOT.format(app.get("kind")), cannot),
         *listed("These quotes are not in their source. Copy them word for word.", sorted(gone)),
         *listed(
@@ -502,7 +503,7 @@ def check_profile(
         try:
             run(result, folder, source, app, repo, promises, settled, workers, found, memory, say)
         except PackError as exc:
-            result.must = f"The profile is not valid. {exc}"
+            result.must = f"The profile is not valid. {set_in(str(exc))}"
     if result.ready:
         Pack(out).lock()
     if result.ready or (not result.must and len(waiting) == len(tests)):

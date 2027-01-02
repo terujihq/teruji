@@ -1,7 +1,6 @@
 import argparse
 import json
 import platform
-import re
 import secrets
 import signal
 import sys
@@ -17,7 +16,7 @@ from threading import Event, Thread
 from teruji import demo, github, page
 from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
-from teruji.fix import Fixer, recover, unfinished
+from teruji.fix import Fixer, in_line, recover, set_in, unfinished
 from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import STOP, Loop, Settings
 from teruji.pack import Pack, PackError, profile_of, read_yaml
@@ -354,27 +353,23 @@ def cmd_approve(args) -> int:
     broken = {b["scenario"]: b for b in found["broken"]}
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
-            print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
+            print(in_line(f"The app breaks this now: {scenario.id} ({scenario.desc})"))
     if drafted := pack.app.get("drafted"):
-        print(f"Written for this profile, not taken from your project: {', '.join(drafted)}")
+        print(in_line(f"Written for this profile, not taken from your project: {', '.join(drafted)}"))
     print(f"{len(pack.rules)} promises, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
-        print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
+        print(in_line(f"{rule_id}{guess}"))
+        print(in_line(f"  {rule['source']}: {rule['quote']}"))
     stop = [*found["problems"], *found["weak"]]
     if stop:
-        print("\nCannot be approved:\n" + "\n".join(f"- {p}" for p in stop))
+        print("\nCannot be approved:\n" + "\n".join(f"- {set_in(p)}" for p in stop))
         return 1
     if not args.yes and input("\nApprove this pack? [y/N] ").strip().lower() != "y":
         return 1
     pack.lock()
     print("Approved and locked.")
     return 0
-
-
-def harmless(text: str) -> str:
-    """Text that a terminal only shows. An error can quote the log of an app, or name a file of a project."""
-    return marked(re.sub(r"\x1b\[[0-9;]*m", "", text).encode(errors="backslashreplace"))  # colours are no harm
 
 
 def crash(exc: Exception) -> str:
@@ -501,7 +496,7 @@ def main() -> int:
         said = str(exc)
     except Exception as exc:
         said = crash(exc)
-    print(f"teruji: {harmless(said)}", file=sys.stderr)
+    print(f"teruji: {set_in(said)}", file=sys.stderr)
     return 2
 
 

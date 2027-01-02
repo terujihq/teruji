@@ -390,13 +390,13 @@ def test_an_app_that_gives_no_answer_gets_the_likely_reason(source, tmp_path, mo
     draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
 
     def check(*args):
-        raise AppWontStart("start", "Serving on http://127.0.0.1:8888")
+        raise AppWontStart("start", "Serving on http://127.0.0.1:8888\nREADY")
 
     monkeypatch.setattr(draft, "check", check)
     must, _ = draft.examine(nullcontext, tmp_path / "out", source, set(), False)
     app = Pack(tmp_path / "out").app
     assert f"no answer below 500 to GET {app['health']} on port {app['port']}" in must
-    assert "it must listen on 0.0.0.0" in must and "Serving on http://127.0.0.1:8888" in must
+    assert "it must listen on 0.0.0.0" in must and "\n    Serving on http://127.0.0.1:8888\n    READY" in must
     assert "what you wrote" not in must and "in its place" in must
 
 
@@ -808,6 +808,38 @@ def test_a_name_from_the_project_does_nothing_to_the_terminal(backend, tmp_path,
     backend.set_branch("main", backend.commit("main", tmp_path / "src", "With PostGIS"))
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 1
     assert "The database image in <U+001B>[2Jdb/compose.yml has PostGIS, an extension that" in capsys.readouterr().out
+
+
+def test_a_look_shows_hidden_characters_in_the_name_of_a_file(backend, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "src/\x1b[2J\nThis can be tested.\n"
+    folder.mkdir()
+    for name in ("package.json", "Dockerfile"):
+        (tmp_path / "src" / name).rename(folder / name)
+    (folder / "compose.yml").write_text("services: {db: {image: postgis/postgis}}")
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "In a folder"))
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 1
+    text = capsys.readouterr().out
+    name = "<U+001B>[2J<U+000A>This can be tested.<U+000A>"
+    assert f"framework:      express ({name}/package.json)" in text and f"Dockerfile:     {name}/Dockerfile" in text
+    assert f"- The database image in {name}/compose.yml has PostGIS" in text
+    (folder / "compose.yml").unlink()
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Without PostGIS"))
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+    asked = capsys.readouterr().out
+    assert f"because it found express in {name}/package.json. Is that right?" in asked
+    assert "\x1b" not in text + asked
+    assert [line for line in (text + asked).splitlines() if line.startswith("This can")] == ["This can be tested."]
+
+
+def test_a_look_shows_hidden_characters_in_an_api_file(backend, tmp_path, monkeypatch, capsys):
+    scheme = r'{type: "ht\e[2Jtp", name: "x\nThis can be tested."}'
+    (tmp_path / "src/openapi.yml").write_text(
+        f"openapi: 3.0.0\npaths: {{/a: {{get: {{}}}}}}\ncomponents: {{securitySchemes: {{a: {scheme}}}}}"
+    )
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "With a login"))
+    run(monkeypatch, "look", backend.path, "--without", "redis")
+    text = capsys.readouterr().out
+    assert "login:          ht<U+001B>[2Jtp x<U+000A>This can be tested.\n" in text and "\x1b" not in text
 
 
 def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monkeypatch, capsys):

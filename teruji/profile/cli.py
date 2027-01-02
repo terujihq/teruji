@@ -1,8 +1,10 @@
 import argparse
+import builtins
 import json
 import secrets
 import sys
 import tempfile
+from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
 from shlex import quote
@@ -13,13 +15,13 @@ import yaml
 
 from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
-from teruji.fix import marked
+from teruji.fix import harmless, in_line, marked, set_in
 from teruji.kit import Kit, SetupError
 from teruji.loop import Settings
 from teruji.pack import FORMAT, PERSON, PackError
 from teruji.profile import guide
 from teruji.profile.check import MOST, RUNS, VERDICTS, accept, answer, check_profile, later, promise
-from teruji.profile.detect import Found, detect, in_words, spelled
+from teruji.profile.detect import Found, detect, in_words, readable, spelled
 from teruji.profile.draft import SAVED, charge, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
@@ -31,6 +33,24 @@ from teruji.version import version
 ISSUE = "https://github.com/terujihq/teruji/issues/new?"
 EMAIL = "terujihq@proton.me"
 HELP = "https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md"
+
+
+def print(text: str = "", **how) -> None:
+    """Every line that these commands show can hold text from a project or a profile."""
+    builtins.print(harmless(text), **how)
+
+
+def kept_apart(found, name: str = ""):
+    """What a check found, so that no text in it looks like a line of ours. Only evidence has several lines."""
+    if isinstance(found, dict):
+        return {in_line(key): kept_apart(value, key) for key, value in found.items()}
+    if isinstance(found, list):
+        return [kept_apart(value, name) for value in found]
+    if isinstance(found, str):
+        return set_in(found) if name == "shown" else in_line(found)
+    return found
+
+
 say = partial(print, flush=True)  # what reads the output of a long command must see each line at once
 
 
@@ -87,7 +107,8 @@ def question(found: Found) -> str:
     """What only the person can say. The profile keeps the answer as `kind`, so nobody asks them again."""
     asked = "What kind of project is this?"
     if found.kind:
-        seen = f"Here it sees {in_words(found.kind, found.stack())}, because it found {found.kinds[found.kind]}."
+        seen = f"Here it sees {in_words(found.kind, found.stack())}, because it found "
+        seen += f"{readable(found.kinds[found.kind])}."
         asked = f"{seen} Is that right? If not, what is it?"
     return (
         f"Teruji tests only the API of a project, whatever else it has. {asked}\n\nIf you are an agent, show this "
@@ -129,6 +150,8 @@ def series(names: list[str]) -> str:
 def cmd_check(args) -> int:
     folder, repo = args.profile.absolute(), Repo(args.repo)  # `resolve` would follow a link that must be refused
     done = check_profile(folder, repo, args.ref, args.workers, args.moved, say)
+    # `must` has lines of ours, and the texts in it are kept apart where it is put together
+    done = replace(done, **{f.name: kept_apart(getattr(done, f.name)) for f in fields(done) if f.name != "must"})
     print(f"Commit {done.commit[:12]}: {done.promises} promises, {done.tests} tests.")
     if repo.uncommitted(folder):
         print("Some changes are not committed, so they are not tested.")
@@ -142,7 +165,8 @@ def cmd_check(args) -> int:
         these, one = ("this sentence", "it") if count == 1 else (f"these {count} sentences", "one of them")
         print(f"\nNo promise quotes {these}. Does {one} promise something that a request can show?")
         for part, left in done.unquoted.items():
-            print(f"\n{part} ({some(len(left), 'sentence')})\n" + "\n".join(f"- {sentence}" for sentence in left))
+            print(f"\n{part} ({some(len(left), 'sentence')})")
+            print("\n".join(f"- {sentence}" for sentence in left))
     for title, names in (
         (
             "A chosen page takes text from these files, and that text is not read with the page. If one of them says "
@@ -333,7 +357,7 @@ def cmd_write(args) -> int:
             spent = charge(work, spent + sum(agents.counted().values()))
             print(f"\nThis has cost ${spent:.2f} so far. Notes: {work}")
     if answers:
-        print(answers[-1].data["summary"] if answers[-1].data else answers[-1].problem)
+        print(set_in(answers[-1].data["summary"] if answers[-1].data else answers[-1].problem))
     print(f"Next: teruji approve {args.out} --source {source}" if done else "The profile still has problems.")
     return 0 if done else 1
 

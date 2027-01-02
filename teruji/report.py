@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 from shlex import quote
 
+from teruji.fix import in_line
 from teruji.kit import CACHE
 from teruji.loop import NO_FIXER
 from teruji.pack import PackError, profile_of, read_yaml, squash
@@ -265,7 +266,7 @@ def report(store: Store, run_id: str) -> str:
     ]
     if cases:
         out += suggested(cases, Path(run["pack"]))
-    return "\n".join(out) + "\n"
+    return "\n".join(map(in_line, out)) + "\n"
 
 
 def failed_test(store: Store, bug) -> list[str]:

@@ -53,7 +53,12 @@ def test_a_folder_without_runs_is_explained_and_not_made(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize(
     ("said", "shown"),
-    [("\x1b[31mred\x1b[0m", "red"), ("a\x1b[2Jb\x07", "a<U+001B>[2Jb<U+0007>"), ("caf\ud800", "caf\\ud800")],
+    [
+        ("\x1b[31mred\x1b[0m", "red"),
+        ("a\x1b[2Jb\x07", "a<U+001B>[2Jb<U+0007>"),
+        ("caf\ud800", "caf\\ud800"),
+        ("log:\nREADY", "log:\n    READY"),
+    ],
 )
 def test_an_error_does_nothing_to_the_terminal(said, shown, monkeypatch, capsys):
     def fails(args):
@@ -445,6 +450,25 @@ def test_approve_writes_through_no_link(tmp_path, monkeypatch, capsys):
     assert cli.main() == 2 and "bin/race is a link" in capsys.readouterr().err and not cli.Kit.called
 
 
+def test_approve_shows_what_a_person_cannot_see(tmp_path, monkeypatch, capsys):
+    shutil.copytree(ROOT / "packs/blog", pack := tmp_path / "pack")
+    with (pack / "rules.yaml").open("a") as rules:
+        rules.write('\nodd: {source: "\\e[2Jdocs.md\\nFAKE  GUESS", quote: "\\e[2JHi\\nfake\\n  docs.md: FAKE"}\n')
+    first = sorted((pack / "scenarios").glob("*.yml"))[0]
+    first.write_text(re.sub("^desc:.*", 'desc: "Try\\\\nFAKE"', first.read_text(), count=1, flags=re.M))
+    monkeypatch.setattr(cli, "ready", MagicMock())
+    monkeypatch.setattr(cli, "Kit", MagicMock())
+    found = {"broken": [{"scenario": first.stem}], "guesses": [], "problems": ["\x1b[2Jproblem\nFAKE"], "weak": []}
+    monkeypatch.setattr(cli, "check", lambda *given: found)
+    approve = ["teruji", "--state", str(tmp_path / "state"), "approve", str(pack), "--source", str(tmp_path)]
+    monkeypatch.setattr(sys, "argv", approve)
+    assert cli.main() == 1
+    text = capsys.readouterr().out
+    assert "\x1b" not in text and text.count("<U+001B>[2J") == 3
+    assert text.count("<U+000A>") == 4 and "- <U+001B>[2Jproblem\n    FAKE\n" in text
+    assert not re.search("^ {0,3}(FAKE|fake|docs.md: FAKE)", text, re.MULTILINE), text
+
+
 def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypatch, capsys):
     repo, call = running
     finish = cli.run_pack
@@ -579,7 +603,7 @@ def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(before, running,
     kept = next((tmp_path / "cache/errors").iterdir())
     assert said == (
         "teruji: this is a fault in Teruji itself: KeyError: 'head'. "
-        f"Please report it: https://github.com/terujihq/teruji/issues\nThe whole error is in {kept}. "
+        f"Please report it: https://github.com/terujihq/teruji/issues\n    The whole error is in {kept}. "
         "Add it to your report. Read it first: it holds your command and the names of your folders\n"
     )
     assert "Traceback (most recent call last)" in kept.read_text() and "'--passes', '7'" in kept.read_text()
