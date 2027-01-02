@@ -380,6 +380,8 @@ class Kit:
                     result = self._once(scenario, build, tamper)
                     if result.late:
                         self.hangs.add(this)
+        if result.passed and tamper and tamper[1] == "body":
+            return self.run(scenario, build, (tamper[0], "low"))  # `x > 5` does not notice a larger number
         return result
 
     def _unsure(self, result: Result, this: tuple) -> bool:

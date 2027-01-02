@@ -17,6 +17,7 @@ PART = 4  # scenarios for each worker, before what passed is kept. In smaller pa
 # A falsified run is asked only whether the scenario still passes: nothing compares it with the API description or
 # looks at the tables. So these keys of app.yaml cannot change how it ends
 UNFALSIFIED = ("openapi", "ignore_tables", "docs")
+FALSE = "2"  # another one when the false answers change, so that what noticed the old ones is asked again
 # A `test` that starts by demanding the status fails at every false one, unless something that binds weaker than `&&`
 # makes up for it: `||`, `or`, `?`, `|` or `;`
 DEMANDS_STATUS = re.compile(r"\s*current\.res\.status\s*(==\s*\d{3}|>=\s*400)\s*(&&(?!.*\bor\b)[^|?;]*)?", re.S)
@@ -93,8 +94,8 @@ def check(
     def text(name: str) -> str:
         return readable(pack.dir / name).read_text() if (pack.dir / name).is_file() else ""
 
-    setup = text("app.yaml") + text(pack.app["openapi"]) + text("Dockerfile")
-    proof = yaml.safe_dump({k: v for k, v in pack.app.items() if k not in UNFALSIFIED}) + text("Dockerfile")
+    setup = FALSE + text("app.yaml") + text(pack.app["openapi"]) + text("Dockerfile")
+    proof = FALSE + yaml.safe_dump({k: v for k, v in pack.app.items() if k not in UNFALSIFIED}) + text("Dockerfile")
     keys = {s: digest(setup + s.path.read_text()) for s in (*pack.scenarios, *pack.hidden)}
     proven = {s: digest(proof + s.path.read_text()) for s in keys}
     everything = [s for s, key in keys.items() if key + version not in settled]

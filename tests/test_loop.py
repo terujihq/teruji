@@ -145,6 +145,21 @@ def test_a_docker_that_hangs_is_reported_without_the_values_that_the_app_runs_wi
     assert b"made-up-7261" not in b"".join([*saved, report(loop.store, "r1").encode()])
 
 
+def test_a_false_body_that_is_not_noticed_is_tried_again_with_low_numbers():
+    kit, tried = object.__new__(Kit), []
+    kit.turns, kit.busy, kit.single, kit.hangs = threading.Condition(), 0, 0, set()
+
+    def once(scenario, build, tamper):
+        tried.append(tamper)
+        return Result([{"validator": "test", "message": "x"}] if tamper == ("proof", "low") else [])
+
+    kit._once = once
+    test, build = SimpleNamespace(id="more-than-5"), Build("v1", "x")
+    assert not kit.run(test, build, ("proof", "body")).passed and kit.run(test, build, ("proof", "status")).passed
+    assert kit.run(test, build).passed
+    assert tried == [("proof", "body"), ("proof", "low"), ("proof", "status"), None]
+
+
 def test_a_late_answer_counts_only_when_nothing_else_ran():
     """A test is late here when another one runs beside it, as on a busy computer. One called `hang` always is."""
     kit, inside, calls = object.__new__(Kit), [], []
