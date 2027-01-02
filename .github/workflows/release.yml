@@ -80,6 +80,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: |
-          curl -fsSL --retry 3 https://teruji.dev/docs/ > docs.html
-          for page in $(grep -oE 'href="/docs/[^"#]+/"' docs.html | cut -d'"' -f2 | sort -u); do curl -fsSL --retry 3 "https://teruji.dev$page"; done >> docs.html
+          curl -fsSL --retry 3 https://docs.teruji.dev/ > docs.html
+          for page in $(grep -oE 'href="/[^"#]+/"' docs.html | cut -d'"' -f2 | sort -u); do curl -fsSL --retry 3 "https://docs.teruji.dev$page"; done >> docs.html
           test "$(grep -oE 'teruji(@|==|/blob/v)[0-9]+[.][0-9]+[.][0-9]+' docs.html | grep -oE '[0-9.]+$' | sort -u)" = "${GITHUB_REF_NAME#v}"

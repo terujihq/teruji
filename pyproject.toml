@@ -20,7 +20,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://teruji.dev"
-Documentation = "https://teruji.dev/docs"
+Documentation = "https://docs.teruji.dev"
 Repository = "https://github.com/terujihq/teruji"
 Issues = "https://github.com/terujihq/teruji/issues"
 Changelog = "https://github.com/terujihq/teruji/blob/main/CHANGELOG.md"
