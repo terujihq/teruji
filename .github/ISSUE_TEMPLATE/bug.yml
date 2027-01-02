@@ -18,6 +18,6 @@ body:
     attributes:
       label: Your setup
       description: Operating system, processor, Docker version, and what `uvx teruji --version` prints
-      placeholder: macOS 15 arm64, Docker 28.3, teruji 0.1.0
+      placeholder: macOS 15 arm64, Docker 28.3, teruji 0.1.1
     validations:
       required: true

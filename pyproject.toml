@@ -1,6 +1,6 @@
 [project]
 name = "teruji"
-version = "0.1.0"
+version = "0.1.1"
 description = "Makes your code keep its promises. Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise."
 readme = "README.md"
 license = "MIT"

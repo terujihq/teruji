@@ -2,6 +2,13 @@
 
 What changes for people who use Teruji, newest first. The form is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2027-01-02
+
+- When Teruji cannot test a project, `teruji profile look` says what it sees there, what is supported and what is planned. It prints a link that fills in an issue on GitHub, which you can read and change before you send it. The link holds no name, path or text from your project.
+- The docs are on [docs.teruji.dev](https://docs.teruji.dev) now.
+- Two Terujis that start at the same moment no longer stop each other while they clear what earlier runs left in Docker.
+- Text from a project can no longer pass for Teruji's own output: hidden characters, and line breaks in names and rules, show as marks that you can see. Update if you use Teruji on projects that you didn't write.
+
 ## [0.1.0] - 2027-01-02
 
 Makes your code keep its promises. Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise.
