@@ -76,6 +76,9 @@ those tables and no others, because they are then not watched: `ignore_tables: [
 something at a user's first request, such as a personal folder, let an earlier step make that request, so that the \
 refused one changes nothing.
 
+The API file under `openapi` can take parts from other .json and .yml files of the repository. What the project writes \
+beside such a `$ref` is left out, so no answer is checked against it.
+
 repo.md: what the app does and what the seed creates, in under 100 words.
 
 ## A finished promise

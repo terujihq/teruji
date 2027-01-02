@@ -1,9 +1,12 @@
 """Drafts a repo pack. An agent writes it from the repository's docs, and code checks it until nothing is wrong."""
 
 import json
+import re
 import shutil
 from collections.abc import Callable, Collection
+from functools import cache
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 
@@ -11,10 +14,11 @@ from teruji.agents import SUMMARY, Agents, Answer, ModelError, secret
 from teruji.check import WORKERS, check
 from teruji.fix import in_line, set_in
 from teruji.kit import AppWontStart, Kit
-from teruji.pack import LARGEST, PROMISES, Pack, PackError, read_yaml, readable, require_little, squash
+from teruji.pack import LARGEST, PROMISES, Pack, PackError, load_yaml, read_yaml, readable, require_little, squash
 from teruji.profile import guide
 from teruji.profile.detect import Found, spec
 
+OUTSIDE = re.compile(r"""\$ref["']?\s*:\s*["']?[^#"'\s]""")  # a part of an API file that is in another file
 ROUNDS = 5
 TURNS = 200
 SHOWN = 40
@@ -144,6 +148,80 @@ def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
     return promises, wrong, waiting
 
 
+def in_one_file(top: Path, repo: Path) -> dict:
+    """An API file with the parts that it takes from other files of the repository, because a pack has only one.
+
+    ponytail: what stands beside a `$ref` is dropped. OpenAPI 3.1 lets it add to a schema, so that is not judged.
+    """
+    name, loops, size = top.relative_to(repo), {}, 0
+
+    @cache
+    def data(path: Path):
+        text = readable(path).read_text()
+        return json.loads(text) if path.suffix == ".json" else load_yaml(text)
+
+    @cache
+    def part(path: Path, ref: str) -> tuple[Path, str]:
+        """The file and the place in it that a `$ref` in `path` names."""
+        file, _, pointer = ref.partition("#")
+        try:
+            other = (path.parent / unquote(file)).resolve() if file else path
+            if not other.is_relative_to(repo) or other.suffix not in (".json", ".yml", ".yaml") or secret(other.name):
+                raise ValueError
+            held(other, pointer)
+        except (OSError, ValueError, LookupError, AttributeError, yaml.YAMLError):
+            where = path.relative_to(repo)
+            raise PackError(f"{name}: no part of an API file at `{ref}`, which {where} names") from None
+        return other, pointer
+
+    @cache
+    def held(path: Path, pointer: str):
+        found = data(path)
+        for key in filter(None, pointer.split("/")):
+            key = unquote(key).replace("~1", "/").replace("~0", "~")
+            found = found[int(key)] if isinstance(found, list) else {str(k): v for k, v in found.items()}[key]
+        return found
+
+    def built(node, path: Path, inside: tuple = ()):
+        nonlocal size
+        texts = node if isinstance(node, dict) else [] if isinstance(node, list) else [node]
+        size += 10 + sum(len(str(text)) for text in texts)  # about what it takes in the new file
+        require_little(size, f"{name} with its parts")
+        if isinstance(node, list):
+            return [built(item, path, inside) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if not isinstance(ref, str) or (path == top and ref.startswith("#")):
+            return {key: built(value, path, inside) for key, value in node.items()}
+        place = other, pointer = part(path, ref)
+        if other == top and pointer:
+            return {"$ref": f"#{pointer}"}
+        if place in inside:  # a part that holds itself has no end, so it gets a name
+            return {"$ref": f"#/components/schemas/{loops.setdefault(place, f'teruji-{len(loops) + 1}')}"}
+        return built(held(*place), other, (*inside, place))
+
+    try:
+        whole, named = built(data(top), top), {}
+        while left := [place for place in loops if loops[place] not in named]:
+            place = left[0]
+            named[loops[place]] = built(held(*place), place[0], (place,))
+    except RecursionError:
+        raise PackError(f"{name}: its parts are too deep inside each other") from None
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise PackError(f"{name}: {exc}") from None
+    if named:
+        try:
+            parts = whole.get("components") or {}
+            schemas = {**(parts.get("schemas") or {})}
+            whole["components"] = {**parts, "schemas": {**schemas, **named}}
+        except (AttributeError, TypeError):
+            raise PackError(f"{name}: the file, `components` and `schemas` must hold names with their values") from None
+        if taken := sorted(schemas.keys() & named.keys()):
+            raise PackError(f"{name}: Teruji needs the name `{taken[0]}` for a part, so give that schema another one")
+    return whole
+
+
 def expand(
     draft: Path, repo: Path, out: Path, profile: dict, without: Collection[str] = (), blind: bool = False
 ) -> None:
@@ -176,7 +254,11 @@ def expand(
         if not (theirs.is_relative_to(repo.resolve()) and theirs.is_file()):
             raise PackError(f"app.yaml: openapi: {app.get('openapi')} is not a file in the repository")
         app["openapi"] = f"openapi{theirs.suffix}"
-        shutil.copy(readable(theirs), out / app["openapi"])
+        if OUTSIDE.search(readable(theirs).read_text(errors="replace")):
+            whole = in_one_file(theirs, repo.resolve())
+            (out / app["openapi"]).write_text(json.dumps(whole, indent=1, default=str) + "\n")
+        else:
+            shutil.copy(theirs, out / app["openapi"])
     if blind:
         (out / app["openapi"]).unlink()
         app["openapi"] = "openapi.yml"
